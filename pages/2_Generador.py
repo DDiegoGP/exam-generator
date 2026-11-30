@@ -1196,6 +1196,87 @@ def _revision_activa() -> tuple:
         return nombre, {}
 
 
+def _rv_aplicador(nombre: str):
+    """Cómo aplica el autor una propuesta desde el Generador (examen abierto)."""
+    def aplicar(h) -> bool:
+        import revision as RV
+        ss = st.session_state
+        p, key, sobre = h["prop"], h["pregunta"], h["sobre"]
+        cache = list(ss.get("cache_examen") or [])
+        idx = next((i for i, q in enumerate(cache) if q.get("ID_Pregunta") == key), None)
+        if p.get("p") == "sustituir":
+            df = ss.df_preguntas
+            r = df[df["ID_Pregunta"] == p.get("nuevo")]
+            if idx is None or r.empty:
+                return False
+            nueva = r.iloc[0].to_dict()
+            _sustituir(idx, nueva)
+            return True
+        if p.get("p") in ("texto", "correcta") and key in set(ss.df_preguntas["ID_Pregunta"]):
+            if not RV.aplicar_bd(nombre, h):
+                return False
+            n = f"Pregunta {idx + 1} ({key})" if idx is not None else key
+            ss.setdefault("_cambios_bd", []).append(
+                {"txt": f"{n}: " + ("cambiada la respuesta correcta" if sobre == "correcta" else "editado su texto")
+                        + " (propuesta de la revisión)", "clave": sobre == "correcta"})
+            return True
+        dev = ss.get("dev_questions") or []
+        for n, q in enumerate(dev, 1):
+            if RV.clave_dev(q, n) != key:
+                continue
+            nuevo = str(p.get("nuevo", ""))
+            apts = q.get("subapartados") or []
+            if sobre.startswith(("apartado_", "solucion_")):
+                i = int(sobre.split("_")[1])
+                if i >= len(apts):
+                    return False
+                apts[i]["enunciado" if sobre.startswith("apartado_") else "solucion"] = nuevo
+            else:
+                q[sobre] = nuevo
+            ss.dev_questions = dev
+            ss.setdefault("_cambios_bd", []).append(
+                {"txt": f"Desarrollo D{n}: editado su texto (propuesta de la revisión). Si quieres conservarlo en el "
+                        "banco, guárdala desde Desarrollo.", "clave": False})
+            return True
+        return False
+    return aplicar
+
+
+def _rv_posiciones(c: dict) -> dict:
+    import revision as RV
+    import desarrollo_ui as _DU
+    pos = {pid: f"Pregunta {k + 1}" for k, pid in enumerate(c.get("test") or [])}
+    for n, q in enumerate(c.get("dev") or [], 1):
+        pos[RV.clave_dev(_DU.normalizar(q), n)] = f"Desarrollo D{n}"
+    return pos
+
+
+def _rv_cierre(nombre: str, row: dict):
+    """Resumen de una revisión terminada y correo de cierre."""
+    import revision as RV
+    r = RV.resumen_cierre(nombre)
+    m = r["meta"]
+    inv = m.get("invitados") or []
+    with st.container(border=True, key="rv_cierre"):
+        defin = row.get("Estado") not in ("Revisado", "En revisión")
+        st.markdown(f"<div class='exp-paso'>{'Examen definitivo' if defin else 'Revisión terminada'}</div>"
+                    f"<div class='exp-st'>{r['vueltas']} vuelta(s) · {r['hilos']} conversaciones</div>", unsafe_allow_html=True)
+        st.markdown("<div class='rv-kpis'>" + "".join(f"<div><b>{v}</b><span>{k.lower()}</span></div>" for k, v in r["res"].items())
+                    + f"<div><b>{r['abiertas']}</b><span>sin cerrar</span></div></div>", unsafe_allow_html=True)
+        if m.get("vb", "no") != "no":
+            st.markdown(f"<div class='devq-s'>Visto bueno: {', '.join(r['vb']) or 'nadie'}"
+                        + (f" · faltan {', '.join(e for e in inv if e not in r['vb'])}" if len(r["vb"]) < len(inv) else "")
+                        + "</div>", unsafe_allow_html=True)
+        if not defin:
+            st.caption("Ya puedes darlo por definitivo en «Ver y exportar».")
+        cuerpo = (f"El examen «{nombre}» queda cerrado.\n\n"
+                  f"Conversaciones: {r['res']['Aplicado']} aplicadas, {r['res']['Se mantiene']} se mantienen, "
+                  f"{r['res']['Descartado']} descartadas" + (f", {r['abiertas']} sin cerrar" if r["abiertas"] else "") + ".\n"
+                  + (f"Visto bueno: {', '.join(r['vb']) or 'nadie'}.\n" if m.get("vb", "no") != "no" else "")
+                  + "\nGracias por la revisión.\n")
+        st.link_button("Abrir el correo de cierre", RV.mailto(inv, f"Examen cerrado: {nombre}", cuerpo))
+
+
 def _tab_revision():
     """Generador › Revisión: enviar el examen a los compañeros y seguir sus comentarios."""
     import revision as RV
@@ -1204,6 +1285,10 @@ def _tab_revision():
     nombre = cfg.get("file", "")
     row = RV.fila_examen(nombre) if nombre else None
     activa = bool(row) and row.get("Estado") == "En revisión"
+    if row and not activa and RV.meta(row):
+        _rv_cierre(nombre, row)
+        if row.get("Estado") not in ("Revisado",):
+            return
     if not activa:
         if not ss.get("export_files"):
             st.info("Prepara primero los archivos en «Ver y exportar» (① Preparar archivos). Después podrás enviar "
@@ -1260,9 +1345,12 @@ def _tab_revision():
         if h2.button("Actualizar", key="rv_refresh", use_container_width=True):
             RV.leer(forzar=True)
             st.rerun()
+        _vu = int(meta.get("vuelta", 1) or 1)
         cuerpo = ((meta.get("mensaje", "") + "\n\n") if meta.get("mensaje") else "") + \
+            ("Cambios desde la vuelta anterior:\n" + "".join(f"- {x['txt']}\n" for x in meta.get("cambios") or []) + "\n"
+             if _vu > 1 and meta.get("cambios") else "") + \
             f"Comentarios hasta el {lim}.\n\nEnlace a la revisión en la app:\n{link}\n"
-        mt = RV.mailto(meta.get("invitados") or [], f"Revisión del examen {nombre}", cuerpo)
+        mt = RV.mailto(meta.get("invitados") or [], f"Revisión del examen {nombre}" + (f" (vuelta {_vu})" if _vu > 1 else ""), cuerpo)
         if ss.pop("_rv_avisar", False):
             st.success("Examen enviado. Avisa a tus compañeros con el correo ya preparado:")
         b1, b2 = st.columns([1.2, 3], vertical_alignment="center")
@@ -1270,12 +1358,19 @@ def _tab_revision():
         b2.code(link, language=None)
         hs = RV.hilos(ev)
         ab = sum(1 for h in hs if not h["cierre"])
+        n_prop = sum(1 for h in hs if h["prop"] and not h["cierre"])
         vis = RV.vistas(ev)
-        st.markdown(f"<div class='rv-kpis'><div><b>{ab}</b><span>abiertas</span></div><div><b>{len(hs) - ab}</b><span>cerradas</span></div>"
-                    f"<div><b>{len(meta.get('invitados') or [])}</b><span>invitados</span></div></div>", unsafe_allow_html=True)
+        con_vb = meta.get("vb", "no") != "no"
+        vbs = RV.vb_estado(ev, meta.get("vuelta", 1))
+        _inv = meta.get("invitados") or []
+        st.markdown(f"<div class='rv-kpis'><div><b>{ab}</b><span>abiertas</span></div><div><b>{n_prop}</b><span>propuestas</span></div>"
+                    f"<div><b>{len(hs) - ab}</b><span>cerradas</span></div>"
+                    + (f"<div><b>{sum(1 for e in _inv if vbs.get(e) == 'si')} de {len(_inv)}</b><span>visto bueno</span></div>" if con_vb else "")
+                    + "</div>", unsafe_allow_html=True)
+        _vbt = {"si": "<span class='rv-vb si'>✓ visto bueno</span>", "antes": "<span class='rv-vb antes'>visto bueno pendiente de revisar los cambios</span>"}
         st.markdown("".join(f"<div class='rv-p'><span class='rv-av' style='background:{RV.color(e)}'>{RV.iniciales(e.split('@')[0].replace('.', ' '))}</span>"
-                            f"<span>{e}</span><small>ha visto {vis.get(e, 0)} de {n_total}</small></div>"
-                            for e in (meta.get("invitados") or [])), unsafe_allow_html=True)
+                            f"<span>{e}</span>{_vbt.get(vbs.get(e), '') if con_vb else ''}<small>ha visto {vis.get(e, 0)} de {n_total}</small></div>"
+                            for e in _inv), unsafe_allow_html=True)
 
     st.markdown("<div class='sec-title' style='margin-top:12px'>Conversaciones</div>", unsafe_allow_html=True)
     if not hs:
@@ -1289,17 +1384,43 @@ def _tab_revision():
     orden_t = {pid: k for k, pid in enumerate(c.get("test") or [])}
     for clave, lista in sorted(grupos.items(), key=lambda kv: (kv[0] != RV.GENERAL, orden_t.get(kv[0], 999), kv[0])):
         a = sum(1 for h in lista if not h["cierre"])
+        datos = None
         if clave == RV.GENERAL:
             tit, opc = "Examen en general", RV.SOBRE_GENERAL
         elif clave in df.index:
             p = df.loc[clave].to_dict(); p["ID_Pregunta"] = clave
-            tit, opc = f"Pregunta {orden_t.get(clave, 0) + 1} · {clave}", RV.sobre_test(p)
+            tit, opc = (f"Pregunta {orden_t[clave] + 1} · {clave}" if clave in orden_t else f"{clave} (ya no está en el examen)"), RV.sobre_test(p)
+            datos = {**p, "_tipo": "T"}
         else:
             q = next((_DU.normalizar(x) for n, x in enumerate(dev, 1) if RV.clave_dev(x, n) == clave), None)
             tit, opc = f"Desarrollo · {clave}", (RV.sobre_dev(q) if q else {"pregunta": "la pregunta"})
+            datos = {**q, "_tipo": "D"} if q else None
         with st.expander(f"{tit} — {a} abiertas de {len(lista)}", expanded=a > 0):
-            RV.ui_hilos(nombre, clave, opc, True, f"r_{clave}", nuevo=False)
+            RV.ui_hilos(nombre, clave, opc, True, f"r_{clave}", nuevo=False, datos=datos, aplicar=_rv_aplicador(nombre))
     st.divider()
+    _vu = int(meta.get("vuelta", 1) or 1)
+    with st.expander("Enviar segunda vuelta" if _vu == 1 else f"Enviar la vuelta {_vu + 1}"):
+        c_now = E.contenido()
+        cambios = RV.cambios_para_vuelta(nombre, c_now, _rv_posiciones(c_now))
+        st.markdown("<div class='exp-st'>Cuando hayas incorporado los comentarios, vuelve a enviarlo: tus compañeros verán "
+                    "<b>qué ha cambiado</b> y podrán mirar solo esas preguntas. Los vistos buenos anteriores quedan "
+                    "pendientes de revisar los cambios.</div>", unsafe_allow_html=True)
+        if cambios:
+            st.markdown("<div class='rv-camb'>" + "".join(f"<div>· {x['txt']}</div>" for x in cambios) + "</div>",
+                        unsafe_allow_html=True)
+        else:
+            st.caption("No hay cambios desde el último envío.")
+        c1, c2 = st.columns([1, 2.2], vertical_alignment="bottom")
+        lim2 = c1.date_input("Comentarios hasta", datetime.date.today() + datetime.timedelta(days=5),
+                             format="DD/MM/YYYY", key="rv_lim2")
+        msg2 = c2.text_input("Mensaje", key="rv_msg2", placeholder="ej.: He incorporado vuestros comentarios. ¿Lo veis bien así?")
+        corr2 = st.checkbox("Avisar por correo (con la lista de cambios)", value=True, key="rv_correo2")
+        if st.button("Enviar " + ("segunda vuelta" if _vu == 1 else f"la vuelta {_vu + 1}"), type="primary", key="rv_vuelta"):
+            RV.enviar(nombre, c_now, meta.get("invitados") or [], lim2.isoformat(), msg2.strip(), meta.get("vb", "opcional"),
+                      cambios=cambios)
+            ss["_rv_avisar"] = bool(corr2)
+            notify(f"✅ Enviada la vuelta {_vu + 1}.")
+            st.rerun()
     t1, t2 = st.columns([3, 1.3], vertical_alignment="center")
     t1.caption("Cuando hayas incorporado los comentarios, termina la revisión. Después podrás darlo por definitivo en "
                "«Ver y exportar».")
@@ -1565,7 +1686,8 @@ def _preview_bitacora(cache, show_sol, vista):
                         if pid in _rv_res:
                             import revision as _RV
                             with st.expander(f"Conversaciones de la revisión · {_rv_res[pid][0]} abiertas de {_rv_res[pid][1]}"):
-                                _RV.ui_hilos(_rv_nom, pid, _RV.sobre_test(p), True, f"g{i}", nuevo=False)
+                                _RV.ui_hilos(_rv_nom, pid, _RV.sobre_test(p), True, f"g{i}", nuevo=False,
+                                             datos={**p, "_tipo": "T"}, aplicar=_rv_aplicador(_rv_nom))
         if accion:
             t, i = accion
             if t == "cambiar":
@@ -3855,6 +3977,7 @@ def _ejecutar_export(previa: bool = False):
     _firma_mod = E.firma_modelos([p.get("ID_Pregunta") for p in pool], cfg)
     _ef_ant = st.session_state.get("export_files") or {}
     ef["_snap"] = E.instantanea([p.get("ID_Pregunta") for p in pool], cfg)
+    st.session_state.pop("_cambios_bd", None)
 
     for _sfx, _pool, _cfg in _runs:
         _arch = nombre_arch + _sfx
@@ -4044,7 +4167,8 @@ def _ejecutar_export(previa: bool = False):
             import analisis_lib as _A
             _fila = _A.registro_desde_master(_mreg, nombre_arch, convocatoria=cfg.get("tipo", ""),
                                              fecha=E.fecha_iso(cfg.get("fecha", "")))
-            _fila.update({"Contenido": E._json(E.contenido()), "Usuario": E.usuario()})
+            import revision as _RVd
+            _fila.update({"Contenido": E._json(_RVd.conservar(nombre_arch, E.contenido())), "Usuario": E.usuario()})
             _A.upsert_examen(st.session_state.excel_dfs, _fila)
             E.borrar_borrador()
             guardar_hojas([_A.SHEET_EXAMENES])
@@ -4079,7 +4203,27 @@ def _dialog_confirmar_export(previa: bool = False):
     _exs = E.examenes(incluir_borradores=False)
     _nom = cfg.get("file", "")
     _lk = st.session_state.get("exam_lock") or {}
-    _dup = _nom in set(_exs["ID_Examen"]) and not (E.bloqueado() and _lk.get("ID_Examen") == _nom)
+    import revision as _RVc
+    _rr = _RVc.fila_examen(_nom) if _nom else None
+    _en_rev = bool(_rr) and _rr.get("Estado") in ("En revisión", "Revisado")
+    _dup = _nom in set(_exs["ID_Examen"]) and not (E.bloqueado() and _lk.get("ID_Examen") == _nom) and not _en_rev
+    _ok_vb, _vb_forzado = True, ""
+    if not previa and _rr and _RVc.meta(_rr):
+        try:
+            _modo_vb, _faltan = _RVc.faltan_vb(_rr)
+        except Exception:
+            _modo_vb, _faltan = "no", []
+        if _rr.get("Estado") == "En revisión":
+            st.info("El examen sigue en revisión: al darlo por definitivo, la revisión termina.")
+        if _faltan:
+            _nm = ", ".join(x.split("@")[0] for x in _faltan)
+            if _modo_vb == "todos":
+                st.warning(f"Falta el visto bueno de: {_nm} (pediste el de todos).")
+                _forz = st.checkbox("Darlo por definitivo igualmente", key="dlg_vb_forzar")
+                _vb_forzado = st.text_input("Motivo (lo verán tus compañeros)", key="dlg_vb_motivo") if _forz else ""
+                _ok_vb = _forz and bool(_vb_forzado.strip())
+            else:
+                st.warning(f"Aún no han dado el visto bueno: {_nm}. Puedes continuar igualmente.")
     _ok_dup = True
     if _dup:
         st.warning(f"Ya existe un examen llamado «{_nom}». Si exportas, se reemplaza su registro "
@@ -4108,9 +4252,12 @@ def _dialog_confirmar_export(previa: bool = False):
     st.markdown("---")
     c1, c2 = st.columns(2)
     if c1.button("Preparar" if previa else "Dar por definitivo", type="primary", use_container_width=True, key="dlg_ok",
-                 disabled=not (_ok_dup and _ok_mod)):
+                 disabled=not (_ok_dup and _ok_mod and _ok_vb)):
         with st.spinner("Generando archivos…"):
             try:
+                if _vb_forzado.strip():
+                    _RVc.agregar([{"ID_Examen": _nom, "Tipo": "forzado", "Pregunta": _RVc.GENERAL,
+                                   "Texto": _vb_forzado.strip()}])
                 if _est_m == "cambiado" and not E.bloqueado():
                     E.descartar_fijado(cfg.get("file", "") if _fx.get("exportado") else "")
                 _ejecutar_export(previa=previa)
@@ -4177,6 +4324,8 @@ def _paso_preparar(n_total, n_recipe):
                     + (f" · <b style='color:var(--ok)'>definitivo</b> el {ef['_definitivo']}" if ef.get("_definitivo") else "")
                     + "</div>", unsafe_allow_html=True)
         asp, cla = E.diferencias(ef.get("_snap"), E.ids_examen(), ss.get("exam_cfg") or {})
+        for _x in ss.get("_cambios_bd") or []:
+            (cla if _x.get("clave") else asp).append(_x["txt"])
         if asp or cla:
             with st.container(key="exp_cambios_" + ("cla" if cla else "asp")):
                 st.markdown(f"**Has cambiado cosas desde la preparación del {ef.get('_fecha', '')}**"

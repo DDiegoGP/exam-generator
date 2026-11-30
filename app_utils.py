@@ -431,6 +431,7 @@ def connect_db(path: str):
             st.session_state.pop(_k, None)
         st.session_state.excel_path    = path
         st.session_state.excel_dfs     = dfs
+        _hist_base(dfs)
         st.session_state.df_preguntas  = df
         st.session_state.bloques       = [k for k in dfs if k not in lib.CFG_SHEETS]
         st.session_state["excel_bytes"] = lib.generar_excel_bytes(dfs)
@@ -486,7 +487,7 @@ def connect_db_from_gsheets(token: dict, spreadsheet_url: str) -> tuple:
         dfs = {}
         existing_sheet_names = set()
         for ws in sh.worksheets():
-            if ws.title == "Rev_Comentarios":       # se lee bajo demanda (revision.py)
+            if ws.title in ("Rev_Comentarios", "Hist_Preguntas"):   # se leen bajo demanda
                 existing_sheet_names.add(ws.title)
                 continue
             try:
@@ -525,6 +526,7 @@ def connect_db_from_gsheets(token: dict, spreadsheet_url: str) -> tuple:
         df = procesar_excel_dfs(dfs)
         st.session_state.excel_path    = ""
         st.session_state.excel_dfs     = dfs
+        _hist_base(dfs)
         st.session_state.df_preguntas  = df
         st.session_state.bloques       = [k for k in dfs if k not in lib.CFG_SHEETS]
         st.session_state.db_connected  = True
@@ -557,6 +559,7 @@ def connect_db_from_upload(uploaded_file) -> tuple:
             st.session_state.pop(_k, None)
         st.session_state.excel_path    = ""   # sin ruta en cloud
         st.session_state.excel_dfs     = dfs
+        _hist_base(dfs)
         st.session_state.df_preguntas  = df
         st.session_state.bloques       = [k for k in dfs if k not in lib.CFG_SHEETS]
         st.session_state.db_connected  = True
@@ -568,6 +571,23 @@ def connect_db_from_upload(uploaded_file) -> tuple:
         return True, f"Conectado: {uploaded_file.name}"
     except Exception as e:
         return False, f"Error al cargar Excel: {e}"
+
+def _hist_base(dfs):
+    try:
+        import historial as _HI
+        _HI.fijar_base(dfs)
+    except Exception:
+        pass
+
+
+def _hist_registrar(hoja: str) -> bool:
+    try:
+        import historial as _HI
+        return _HI.registrar(hoja)
+    except Exception as e:
+        st.session_state.setdefault("_sync_errors", []).append(f"⚠️ Historial de cambios: {e}")
+        return False
+
 
 def reload_db():
     """Re-procesa los dfs en memoria. En local: re-lee desde disco.
@@ -591,6 +611,7 @@ def reload_db():
 def sync_hoja_gsheets(bloque: str) -> bool:
     """Reescribe la hoja del bloque en Google Sheets con el contenido actual de excel_dfs.
     No-op si no hay conexión GSheets activa. Muestra warning si falla."""
+    _hist_registrar(bloque)
     spreadsheet_id = st.session_state.get("_gsheets_id")
     token          = st.session_state.get("google_token")
     if not spreadsheet_id or not token:
@@ -635,6 +656,9 @@ def sync_hoja_gsheets(bloque: str) -> bool:
 def sync_bloques_gsheets(bloques: list) -> None:
     """Sincroniza varios bloques a la vez. Muestra spinner mientras escribe."""
     if not st.session_state.get("_gsheets_id"):
+        cambia = [_hist_registrar(b) for b in bloques]       # historial también en local
+        if any(cambia) and st.session_state.get("excel_path"):
+            lib.guardar_excel_local(st.session_state.excel_path, st.session_state.excel_dfs)
         return
     with st.spinner("Guardando en Google Sheets…"):
         for blq in bloques:
@@ -1384,6 +1408,8 @@ def datos_de_fila(row: dict, **cambios) -> dict:
 
 def guardar_hojas(hojas: list):
     """Persiste excel_dfs tras cambiar hojas que no son de preguntas (local + Google Sheets)."""
+    for h in hojas:
+        _hist_registrar(h)
     dfs = st.session_state.excel_dfs
     st.session_state["excel_bytes"] = lib.generar_excel_bytes(dfs)
     path = st.session_state.get("excel_path", "")
@@ -1412,7 +1438,10 @@ def _editor_bitacora(pid: str, row: dict, extra=None):
     st.caption(f"{pid} · {nombre_bloque(str(row.get('bloque', '')))} · {nombre_tema(str(row.get('Tema', '')))}")
     col_ed, col_pv = st.columns([1.15, 1], gap="medium")
     with col_ed:
-        t_p, t_s, t_c, t_n = st.tabs(["Pregunta", "Solución", "Clasificación", "Notas y datos"])
+        t_p, t_s, t_c, t_n, t_h = st.tabs(["Pregunta", "Solución", "Clasificación", "Notas y datos", "Historial"])
+        with t_h:
+            import historial as _HI
+            _HI.ui_pregunta(pid, "ed")
 
         with t_p:
             ed_enun = st.text_area("Enunciado", value=_txt(row.get("enunciado")), height=90, key="dlg_enun")

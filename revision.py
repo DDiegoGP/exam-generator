@@ -48,8 +48,8 @@ def color(email: str) -> str:
 
 
 # ── almacenamiento ────────────────────────────────────────────────────────────
-def _ws(crear: bool = True):
-    """Hoja de Google (gspread) o None si la base de datos no es un Google Sheet."""
+def _ws(crear: bool = True, hoja: str = SHEET, cols: list = COLS):
+    """Hoja de Google (gspread) o None si la base de datos no es un Google Sheet (False si no existe y crear=False)."""
     ss = st.session_state
     sid, tok = ss.get("_gsheets_id"), ss.get("google_token")
     if not sid or not tok:
@@ -60,12 +60,12 @@ def _ws(crear: bool = True):
                                        scopes=["https://www.googleapis.com/auth/spreadsheets"]))
     sh = gc.open_by_key(sid)
     try:
-        return sh.worksheet(SHEET)
+        return sh.worksheet(hoja)
     except gspread.exceptions.WorksheetNotFound:
         if not crear:
             return False
-        ws = sh.add_worksheet(title=SHEET, rows=1000, cols=len(COLS))
-        ws.append_row(COLS, value_input_option="RAW")
+        ws = sh.add_worksheet(title=hoja, rows=1000, cols=len(cols))
+        ws.append_row(cols, value_input_option="RAW")
         return ws
 
 
@@ -100,7 +100,12 @@ def agregar(filas: list):
     ss = st.session_state
     ahora = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     rows = []
+    _v = {}
     for f in filas:
+        if not f.get("Vuelta") and f.get("ID_Examen"):
+            if f["ID_Examen"] not in _v:
+                _v[f["ID_Examen"]] = meta(fila_examen(f["ID_Examen"])).get("vuelta", 1)
+            f = {**f, "Vuelta": _v[f["ID_Examen"]]}
         f = {**{k: "" for k in COLS}, "Autor": yo(), "Nombre": mi_nombre(), "Fecha": ahora,
              "ID_Msg": uuid.uuid4().hex[:10], **f}
         rows.append([str(f.get(k, "")) for k in COLS])
@@ -136,17 +141,24 @@ def fila_examen(id_examen: str):
     return r.iloc[0].to_dict() if not r.empty else None
 
 
-def enviar(nombre: str, contenido: dict, invitados: list, fecha_limite: str, mensaje: str, vb: str = "opcional"):
-    """Crea (o renueva) la fila del examen en revisión."""
+def enviar(nombre: str, contenido: dict, invitados: list, fecha_limite: str, mensaje: str, vb: str = "opcional",
+           cambios: list | None = None):
+    """Crea (o renueva: segunda vuelta) la fila del examen en revisión. `cambios`: [{"txt", "clave"}]."""
     from app_utils import guardar_hojas
+    import examen_estado as E
     ss = st.session_state
     c = dict(contenido)
     previa = meta(fila_examen(nombre))
-    c["revision"] = {"autor": yo(), "autor_nombre": mi_nombre(), "invitados": invitados, "limite": fecha_limite,
-                     "mensaje": mensaje, "vb": vb, "vuelta": int(previa.get("vuelta", 0) or 0) + 1,
-                     "enviado": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
+    ahora = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    vuelta = int(previa.get("vuelta", 0) or 0) + 1
     cfg = c.get("cfg") or {}
-    import examen_estado as E
+    c["revision"] = {"autor": yo(), "autor_nombre": mi_nombre(), "invitados": invitados, "limite": fecha_limite,
+                     "mensaje": mensaje, "vb": vb, "vuelta": vuelta, "enviado": ahora[:16], "enviado_ts": ahora,
+                     "inicio": previa.get("inicio") or ahora[:16],
+                     "snap": E.instantanea(c.get("test") or [], cfg),
+                     "cambios": cambios or [],
+                     "vueltas": (previa.get("vueltas") or []) + [{"vuelta": vuelta, "enviado": ahora[:16],
+                                                                   "n_cambios": len(cambios or [])}]}
     fila = {"ID_Examen": nombre, "Curso": A.curso_academico(), "Convocatoria": cfg.get("tipo", ""), "Nombre": nombre,
             "Fecha": E.fecha_iso(cfg.get("fecha", "")), "N_Preguntas": str(len(c.get("test") or [])),
             "N_Modelos": str(cfg.get("vers", "")), "Origen": "Generador", "Estado": "En revisión",
@@ -155,6 +167,26 @@ def enviar(nombre: str, contenido: dict, invitados: list, fecha_limite: str, men
     A.upsert_examen(ss.excel_dfs, fila)
     guardar_hojas([A.SHEET_EXAMENES])
     return c["revision"]
+
+
+def refrescar_examenes():
+    """Vuelve a leer de Google la hoja de exámenes (para ver una segunda vuelta enviada después de conectar)."""
+    try:
+        ws = _ws(crear=False, hoja=A.SHEET_EXAMENES, cols=[])
+        if ws:
+            df = pd.DataFrame(ws.get_all_records(numericise_ignore=["all"]))
+            if not df.empty:
+                st.session_state.excel_dfs[A.SHEET_EXAMENES] = df
+    except Exception:
+        pass
+
+
+def conservar(nombre: str, contenido: dict) -> dict:
+    """Al registrar de nuevo el examen (definitivo) se conservan los datos de su revisión."""
+    m = meta(fila_examen(nombre))
+    if m:
+        contenido = {**contenido, "revision": m}
+    return contenido
 
 
 def terminar(nombre: str):
@@ -235,7 +267,8 @@ def hilos(ev: pd.DataFrame, pregunta: str | None = None) -> list:
         est = h[h["Tipo"].isin(["cierre", "reabrir"])].sort_values("Fecha")
         cierre = est.iloc[-1].to_dict() if not est.empty and est.iloc[-1]["Tipo"] == "cierre" else None
         out.append({"id": r["ID_Hilo"], "pregunta": r["Pregunta"], "sobre": r["Sobre"], "msgs": msgs,
-                    "votos": votos, "cierre": cierre, "ultima": h["Fecha"].max() if not h.empty else r["Fecha"]})
+                    "votos": votos, "cierre": cierre, "ultima": h["Fecha"].max() if not h.empty else r["Fecha"],
+                    "prop": A._j(r["Valor"], {}) if str(r["Valor"]).startswith("{") else {}})
     return out
 
 
@@ -252,6 +285,74 @@ def vistas(ev: pd.DataFrame) -> dict:
     """{email: n preguntas vistas}."""
     v = ev[ev["Tipo"] == "visto"]
     return v.groupby("Autor")["Pregunta"].nunique().to_dict() if not v.empty else {}
+
+
+def vb_estado(ev: pd.DataFrame, vuelta) -> dict:
+    """{email: "si" (en esta vuelta) | "antes" (en una vuelta anterior: pendiente de revisar los cambios)}."""
+    out = {}
+    for _, r in ev[ev["Tipo"] == "vb"].sort_values("Fecha").iterrows():
+        if r["Valor"] == "si":
+            out[r["Autor"]] = "si" if str(r["Vuelta"]) == str(vuelta) else "antes"
+        else:
+            out.pop(r["Autor"], None)
+    return out
+
+
+def dar_vb(id_examen: str, si: bool):
+    agregar([{"ID_Examen": id_examen, "Tipo": "vb", "Pregunta": GENERAL, "Valor": "si" if si else "no"}])
+
+
+def faltan_vb(row) -> tuple:
+    """(modo de visto bueno, [invitados a los que les falta en la vuelta actual])."""
+    m = meta(row)
+    if not m or m.get("vb", "no") == "no":
+        return "no", []
+    est = vb_estado(eventos(row["ID_Examen"]), m.get("vuelta", 1))
+    return m.get("vb"), [e for e in (m.get("invitados") or []) if est.get(e) != "si"]
+
+
+def cambios_para_vuelta(nombre: str, contenido: dict, posicion: dict) -> list:
+    """Lo que ha cambiado desde el último envío: preguntas cambiadas, ajustes, textos editados y
+    conversaciones cerradas. [{"txt", "clave"}]; `posicion`: {clave: «Pregunta 5»}."""
+    import examen_estado as E
+    m = meta(fila_examen(nombre))
+    out = []
+    ids = contenido.get("test") or []
+    asp, cla = E.diferencias(m.get("snap"), ids, contenido.get("cfg") or {})
+    snap_ids = set((m.get("snap") or {}).get("ids") or [])
+    for x in cla + asp:
+        out.append({"txt": x, "clave": ""})
+    for pid in ids:
+        if snap_ids and pid not in snap_ids:
+            out.append({"txt": f"{posicion.get(pid, pid)}: pregunta nueva ({pid})", "clave": pid})
+    try:
+        import historial as HI
+        for pid, campos in HI.cambios_desde(ids, m.get("enviado_ts") or m.get("enviado", "")).items():
+            out.append({"txt": f"{posicion.get(pid, pid)}: se ha editado " + ", ".join(campos),
+                        "clave": pid})
+    except Exception:
+        pass
+    ev = eventos(nombre)
+    desde = m.get("enviado_ts") or m.get("enviado", "")
+    for h in hilos(ev):
+        c = h["cierre"]
+        if c and str(c.get("Fecha", "")) >= desde:
+            nota = str(c.get("Texto", "")).strip()
+            out.append({"txt": f"{posicion.get(h['pregunta'], 'Examen en general' if h['pregunta'] == GENERAL else h['pregunta'])}: "
+                               f"«{str(h['msgs'][0]['Texto'])[:60]}» → {c['Valor'].lower()}" + (f" ({nota})" if nota else ""),
+                        "clave": h["pregunta"] if h["pregunta"] != GENERAL else ""})
+    return out
+
+
+def resumen_cierre(nombre: str) -> dict:
+    row = fila_examen(nombre)
+    m = meta(row)
+    ev = eventos(nombre)
+    hs = hilos(ev)
+    res = {r: sum(1 for h in hs if h["cierre"] and h["cierre"]["Valor"] == r) for r in RESOLUCIONES}
+    vb = vb_estado(ev, m.get("vuelta", 1))
+    return {"meta": m, "hilos": len(hs), "abiertas": sum(1 for h in hs if not h["cierre"]), "res": res,
+            "vb": [e for e, v in vb.items() if v == "si"], "vueltas": m.get("vuelta", 1)}
 
 
 def marcar_visto(id_examen: str, pregunta: str):
@@ -296,18 +397,88 @@ def _msg_html(m: dict, sub: bool, votos: dict) -> str:
             f"<div class='rv-t'>{str(m['Texto']).replace(chr(10), '<br>')}</div></div></div>")
 
 
-def ui_hilos(id_examen: str, pregunta: str, opciones_sobre: dict, es_autor: bool, k: str, nuevo: bool = True):
-    """Conversaciones de una pregunta (o del examen en general) y el formulario para comentar."""
+def valor_actual(datos: dict, sobre: str) -> str:
+    """Texto actual de la parte de la pregunta sobre la que se propone el cambio."""
+    if not datos:
+        return ""
+    if datos.get("_tipo") == "D":
+        apts = datos.get("subapartados") or []
+        if sobre.startswith("apartado_"):
+            i = int(sobre.split("_")[1]); return str(apts[i].get("enunciado", "")) if i < len(apts) else ""
+        if sobre.startswith("solucion_"):
+            i = int(sobre.split("_")[1]); return str(apts[i].get("solucion", "")) if i < len(apts) else ""
+        return str(datos.get(sobre, "") or "")
+    if sobre.startswith("opcion_"):
+        ops = datos.get("opciones_list") or []
+        j = "abcd".index(sobre[-1]); return str(ops[j]) if j < len(ops) else ""
+    if sobre == "correcta":
+        return str(datos.get("letra_correcta", "")).lower()
+    v = str(datos.get(sobre, "") or "")
+    return "" if v in ("nan", "None") else v
+
+
+def proponibles(datos: dict, opciones_sobre: dict) -> dict:
+    if not datos:
+        return {}
+    if datos.get("_tipo") == "D":
+        ok = lambda x: x == "enunciado" or x == "solucion" or x.startswith(("apartado_", "solucion_"))
+    else:
+        ok = lambda x: x in ("pregunta", "enunciado", "correcta", "solucion") or x.startswith("opcion_")
+    o = {k: v for k, v in opciones_sobre.items() if ok(k)}
+    if "pregunta" in o:                         # al final: lo normal es proponer un texto
+        o.pop("pregunta")
+        o["pregunta"] = "cambiarla por otra pregunta del banco"
+    return o
+
+
+def _prop_html(h: dict, opciones_sobre: dict, banco: dict | None = None) -> str:
+    p = h["prop"]
+    import html as _h
+    esc = lambda x: _h.escape(str(x or "")).replace("\n", "<br>")
+    if p.get("p") == "sustituir":
+        q = (banco or {}).get(p.get("nuevo"), {})
+        return (f"<div class='rv-prop'><b>Propone cambiarla por {p.get('nuevo')}</b>"
+                f"<div class='rv-ins'>{esc(q.get('enunciado', ''))[:400]}</div></div>")
+    if p.get("p") == "correcta":
+        return (f"<div class='rv-prop'><b>Propone cambiar la respuesta correcta</b> de "
+                f"<span class='rv-delw'>{p.get('antes', '')})</span> a <span class='rv-insw'>{p.get('nuevo', '')})</span></div>")
+    return (f"<div class='rv-prop'><b>Propone otro texto para {opciones_sobre.get(h['sobre'], h['sobre'])}</b>"
+            f"<div class='rv-del'>{esc(p.get('antes')) or '<i>(vacío)</i>'}</div><div class='rv-ins'>{esc(p.get('nuevo'))}</div></div>")
+
+
+def aplicar_bd(id_examen: str, h: dict) -> bool:
+    """Aplica en la base de datos una propuesta de texto o de respuesta correcta de una pregunta de test."""
+    import historial as HI
+    p = h["prop"]
+    pid, sobre = h["pregunta"], h["sobre"]
+    col = HI.columna_test(pid, sobre)
+    if not col or p.get("p") not in ("texto", "correcta"):
+        return False
+    nuevo = str(p.get("nuevo", "")).upper() if sobre == "correcta" else str(p.get("nuevo", ""))
+    return HI.poner_campo(pid, col, nuevo, origen=f"Revisión de «{id_examen}»: propuesta de {h['msgs'][0]['Nombre']}")
+
+
+def ui_hilos(id_examen: str, pregunta: str, opciones_sobre: dict, es_autor: bool, k: str, nuevo: bool = True,
+             datos: dict | None = None, aplicar=None):
+    """Conversaciones de una pregunta (o del examen en general) y el formulario para comentar o proponer.
+    `datos`: la pregunta (test: dict del banco con _tipo «T» y _excluir; desarrollo: dict normalizado con _tipo «D»).
+    `aplicar(h) -> bool`: cómo aplica el autor una propuesta (por defecto, en la base de datos)."""
     ev = eventos(id_examen)
     hs = hilos(ev, pregunta)
+    banco = None
     for h in hs:
         cerrado = h["cierre"] is not None
         with st.container(border=True, key=f"rvh_{'c' if cerrado else 'a'}_{h['id']}"):
-            st.markdown(f"<div class='rv-sobre'><span><b>Sobre:</b> {opciones_sobre.get(h['sobre'], h['sobre'])}</span>"
+            st.markdown(f"<div class='rv-sobre'><span><b>{'Propuesta' if h['prop'] else 'Sobre'}:</b> {opciones_sobre.get(h['sobre'], h['sobre'])}</span>"
                         f"<span class='tag tag-{'f' if cerrado else 'w'}'>{('cerrada · ' + h['cierre']['Valor'].lower()) if cerrado else 'abierta'}</span></div>",
                         unsafe_allow_html=True)
             for i, m in enumerate(h["msgs"]):
                 st.markdown(_msg_html(m, i > 0, h["votos"]), unsafe_allow_html=True)
+                if i == 0 and h["prop"]:
+                    if h["prop"].get("p") == "sustituir" and banco is None:
+                        df = st.session_state.get("df_preguntas")
+                        banco = df.set_index("ID_Pregunta").to_dict("index") if df is not None and not df.empty else {}
+                    st.markdown(_prop_html(h, opciones_sobre, banco), unsafe_allow_html=True)
                 mi = h["votos"].get(m["ID_Msg"], {}).get(yo())
                 with st.container(horizontal=True, gap="small", key=f"rvb_{k}_{m['ID_Msg']}"):
                     if st.button("✓ De acuerdo", key=f"rv_si_{k}_{m['ID_Msg']}", type="primary" if mi == "+" else "tertiary"):
@@ -334,7 +505,20 @@ def ui_hilos(id_examen: str, pregunta: str, opciones_sobre: dict, es_autor: bool
                     if st.button("Reabrir", key=f"rv_ra_{k}_{h['id']}", type="tertiary"):
                         agregar([{"ID_Examen": id_examen, "ID_Hilo": h["id"], "Tipo": "reabrir", "Pregunta": pregunta}])
                         st.rerun()
-                elif es_autor:
+                if not cerrado and es_autor and h["prop"]:
+                    puede = aplicar is not None or (h["prop"].get("p") in ("texto", "correcta") and (datos or {}).get("_tipo", "T") == "T")
+                    if puede and st.button("Aplicar la propuesta", type="primary", key=f"rv_ap_{k}_{h['id']}",
+                                           help="Hace el cambio, queda en el historial de la pregunta y cierra la conversación como «Aplicado»."):
+                        ok = (aplicar or (lambda hh: aplicar_bd(id_examen, hh)))(h)
+                        if ok:
+                            agregar([{"ID_Examen": id_examen, "ID_Hilo": h["id"], "Tipo": "cierre", "Pregunta": pregunta,
+                                      "Valor": "Aplicado", "Texto": "propuesta aplicada"}])
+                            st.rerun()
+                        else:
+                            st.warning("No se ha podido aplicar la propuesta (¿la pregunta ya no está en el examen o en la base de datos?).")
+                    elif not puede:
+                        st.caption("Esta propuesta se aplica desde el Generador, con el examen abierto.")
+                if not cerrado and es_autor:
                     with st.popover("Cerrar la conversación"):
                         res = st.radio("Resultado", RESOLUCIONES, key=f"rv_cr_{k}_{h['id']}", horizontal=True)
                         nota = st.text_input("Nota (opcional)", key=f"rv_cn_{k}_{h['id']}",
@@ -344,15 +528,62 @@ def ui_hilos(id_examen: str, pregunta: str, opciones_sobre: dict, es_autor: bool
                                       "Valor": res, "Texto": nota.strip()}])
                             st.rerun()
     if nuevo:
+        prop_ops = proponibles(datos, opciones_sobre)
         with st.container(border=True, key=f"rv_nuevo_{k}"):
-            c1, c2 = st.columns([1.3, 3], vertical_alignment="bottom")
-            sobre = c1.selectbox("Sobre", list(opciones_sobre), format_func=opciones_sobre.get, key=f"rv_ns_{k}")
-            t = c2.text_area("Nuevo comentario", key=f"rv_nt_{k}", height=68, placeholder="Escribe tu comentario…")
-            if st.button("Comentar", type="primary", key=f"rv_nc_{k}", disabled=not t.strip()):
-                agregar([{"ID_Examen": id_examen, "ID_Hilo": "h" + uuid.uuid4().hex[:9], "Tipo": "comentario",
-                          "Pregunta": pregunta, "Sobre": sobre, "Texto": t.strip()}])
-                st.session_state.pop(f"rv_nt_{k}", None)
-                st.rerun()
+            modo = "Comentar"
+            if prop_ops:
+                with st.container(key=f"seg_rvnm_{k}"):
+                    modo = st.radio("Qué quieres hacer", ["Comentar", "Proponer un cambio"], horizontal=True,
+                                    key=f"rv_nm_{k}", label_visibility="collapsed")
+            if modo == "Comentar":
+                c1, c2 = st.columns([1.3, 3], vertical_alignment="bottom")
+                sobre = c1.selectbox("Sobre", list(opciones_sobre), format_func=opciones_sobre.get, key=f"rv_ns_{k}")
+                t = c2.text_area("Nuevo comentario", key=f"rv_nt_{k}", height=68, placeholder="Escribe tu comentario…")
+                if st.button("Comentar", type="primary", key=f"rv_nc_{k}", disabled=not t.strip()):
+                    agregar([{"ID_Examen": id_examen, "ID_Hilo": "h" + uuid.uuid4().hex[:9], "Tipo": "comentario",
+                              "Pregunta": pregunta, "Sobre": sobre, "Texto": t.strip()}])
+                    st.session_state.pop(f"rv_nt_{k}", None)
+                    st.rerun()
+            else:
+                sobre = st.selectbox("Qué cambiarías", list(prop_ops), format_func=prop_ops.get, key=f"rv_ps_{k}")
+                antes = valor_actual(datos, sobre)
+                prop = None
+                if sobre == "correcta":
+                    ops = [L for i, L in enumerate("abcd") if i < len(datos.get("opciones_list") or [])]
+                    otras = [L for L in ops if L != antes]
+                    nueva = st.radio("Debería ser la", otras, horizontal=True, key=f"rv_pc_{k}",
+                                     format_func=lambda L: f"{L})")
+                    prop = {"p": "correcta", "antes": antes, "nuevo": nueva} if nueva else None
+                elif sobre == "pregunta":
+                    df = st.session_state.get("df_preguntas")
+                    excl = set(datos.get("_excluir") or [])
+                    cand = df[(df["bloque"] == datos.get("bloque")) & ~df["ID_Pregunta"].isin(excl)] if df is not None else None
+                    if cand is None or cand.empty:
+                        st.caption("No hay otras preguntas de este bloque en el banco.")
+                    else:
+                        tema = str(datos.get("Tema", ""))
+                        cand = cand.assign(_t=(cand["Tema"].astype(str) != tema)).sort_values(["_t", "ID_Pregunta"])
+                        info = cand.set_index("ID_Pregunta").to_dict("index")
+                        nueva = st.selectbox("Pregunta del banco (mismo bloque; primero las del mismo tema)", list(info),
+                                             key=f"rv_pq_{k}", format_func=lambda x: f"{x} · {str(info[x].get('dificultad', ''))} · "
+                                                                                  f"{str(info[x].get('enunciado', ''))[:90]}")
+                        if nueva:
+                            st.markdown(f"<div class='rv-ins'>{info[nueva].get('enunciado', '')}</div>", unsafe_allow_html=True)
+                        prop = {"p": "sustituir", "antes": pregunta, "nuevo": nueva} if nueva else None
+                else:
+                    kk = f"rv_pt_{k}_{sobre}"
+                    if kk not in st.session_state:
+                        st.session_state[kk] = antes
+                    nuevo_t = st.text_area("Texto propuesto", key=kk, height=110)
+                    prop = {"p": "texto", "antes": antes, "nuevo": nuevo_t} if nuevo_t.strip() and nuevo_t != antes else None
+                motivo = st.text_input("Por qué (opcional)", key=f"rv_pm_{k}", placeholder="ej.: la c) también podría ser correcta")
+                if st.button("Enviar la propuesta", type="primary", key=f"rv_pe_{k}", disabled=prop is None):
+                    agregar([{"ID_Examen": id_examen, "ID_Hilo": "h" + uuid.uuid4().hex[:9], "Tipo": "comentario",
+                              "Pregunta": pregunta, "Sobre": sobre, "Texto": motivo.strip() or "Propongo este cambio.",
+                              "Valor": json.dumps(prop, ensure_ascii=False)}])
+                    for x in (f"rv_pm_{k}", f"rv_pt_{k}_{sobre}"):
+                        st.session_state.pop(x, None)
+                    st.rerun()
     return len(hs)
 
 
@@ -371,6 +602,7 @@ def sobre_test(p: dict) -> dict:
 def sobre_dev(q: dict) -> dict:
     from desarrollo_ui import etiqueta_apt
     o = {"pregunta": "la pregunta en general", "enunciado": "el enunciado"}
+    q = q or {}
     num = q.get("numeracion_apt", "abc")
     apts = q.get("subapartados") or []
     for i, _ in enumerate(apts):

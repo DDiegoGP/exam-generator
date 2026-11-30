@@ -529,6 +529,10 @@ def _revisar(eid: str):
     """Pantalla de revisión de un compañero: mapa de preguntas, la pregunta elegida y sus conversaciones."""
     import revision as RV
     import desarrollo_ui as DU
+    import historial as HI
+    if _ss.get("_rv_refrescado") != eid:        # la fila del examen puede haber cambiado (segunda vuelta)
+        RV.refrescar_examenes()
+        _ss["_rv_refrescado"] = eid
     row = RV.fila_examen(eid)
     if st.button("← Volver a Exámenes", key="rv_volver"):
         _ss.pop("_rev_abrir", None)
@@ -543,6 +547,10 @@ def _revisar(eid: str):
     dev = [DU.normalizar(q) for q in (c.get("dev") or [])]
     claves = ([("T", k, pid) for k, pid in enumerate(test)] + [("D", n, RV.clave_dev(q, n)) for n, q in enumerate(dev, 1)]
               + [("G", 0, RV.GENERAL)])
+    vuelta = int(mt.get("vuelta", 1) or 1)
+    cambiadas = {x.get("clave") for x in (mt.get("cambios") or []) if x.get("clave")}
+    if vuelta > 1 and _ss.get(f"rv_solo_{eid}") and cambiadas:
+        claves = [x for x in claves if x[2] in cambiadas or x[0] == "G"]
     sel_k = f"rv_sel_{eid}"
     if _ss.get(sel_k) not in [x[2] for x in claves]:
         _ss[sel_k] = claves[0][2]
@@ -550,16 +558,38 @@ def _revisar(eid: str):
     res = RV.resumen(ev)
     vis = RV.vistas(ev)
     n_tot = len(test) + len(dev)
+    con_vb = mt.get("vb", "no") != "no"
+    mi_vb = RV.vb_estado(ev, vuelta).get(RV.yo()) if con_vb else None
     with st.container(border=True, key="rv_cab"):
         h1, h2, h3 = st.columns([3.2, 0.9, 1], vertical_alignment="center")
-        h1.markdown(f"<div class='dev-hd'>{row.get('Estado', '')} · comentarios hasta el {_fecha(mt.get('limite', ''))}</div>"
+        h1.markdown(f"<div class='dev-hd'>{row.get('Estado', '')}{f' · vuelta {vuelta}' if vuelta > 1 else ''} · comentarios hasta el {_fecha(mt.get('limite', ''))}</div>"
                     f"<b style='font-size:1.15rem'>{row['Nombre']}</b><div class='devq-s'>Lo prepara {mt.get('autor_nombre', '')}"
                     + (f" · «{mt.get('mensaje', '')}»" if mt.get("mensaje") else "") + "</div>", unsafe_allow_html=True)
         h2.markdown(f"<div class='rv-prog'><small>Has visto</small><b>{min(vis.get(RV.yo(), 0), n_tot)} de {n_tot}</b></div>",
                     unsafe_allow_html=True)
         if h3.button("Actualizar", key="rv_act", use_container_width=True, help="Ver los comentarios nuevos de los demás"):
             RV.leer(forzar=True)
+            RV.refrescar_examenes()
             st.rerun()
+        if con_vb and not es_autor and row.get("Estado") == "En revisión":
+            v1, v2 = st.columns([3.2, 1.9], vertical_alignment="center")
+            v1.markdown("<div class='devq-s'>" + {
+                "si": "✓ Has dado tu visto bueno a esta versión del examen.",
+                "antes": "Diste el visto bueno a la versión anterior: queda <b>pendiente de revisar los cambios</b>.",
+            }.get(mi_vb, "Cuando lo hayas revisado, puedes dar tu visto bueno al examen completo"
+                         + (" (" + ("lo pide para todos" if mt.get("vb") == "todos" else "opcional") + ").")) + "</div>",
+                unsafe_allow_html=True)
+            if mi_vb == "si":
+                if v2.button("Retirar mi visto bueno", key="rv_vb_no", use_container_width=True):
+                    RV.dar_vb(eid, False); st.rerun()
+            elif v2.button("Doy el visto bueno", type="primary", key="rv_vb_si", use_container_width=True):
+                RV.dar_vb(eid, True); st.rerun()
+    if vuelta > 1 and mt.get("cambios"):
+        with st.expander(f"Qué ha cambiado en la vuelta {vuelta} · {len(mt['cambios'])}", expanded=not _ss.get(f"rv_solo_{eid}")):
+            st.markdown("<div class='rv-camb'>" + "".join(f"<div>· {x['txt']}</div>" for x in mt["cambios"]) + "</div>",
+                        unsafe_allow_html=True)
+        if cambiadas:
+            st.toggle("Ver solo lo que ha cambiado", key=f"rv_solo_{eid}")
     col_m, col_q = st.columns([0.95, 3], gap="medium")
     with col_m.container(border=True, key="rv_mapa"):
         st.markdown("<div class='dev-hd'>Test</div>", unsafe_allow_html=True)
@@ -600,6 +630,9 @@ def _revisar(eid: str):
             n2.markdown(f"<div class='pv-meta'><b>{k + 1}.</b><span class='id'>{key}</span><span>{nombre_bloque(str(p.get('bloque', '')))}"
                         f" · T{str(p.get('Tema', '')).removesuffix('.0')}</span><span class='pv-chip {_dif_dk(p.get('dificultad', ''))}'>"
                         f"{p.get('dificultad', '')}</span></div>", unsafe_allow_html=True)
+            _ult = HI.ultima(key, mt.get("inicio", ""))
+            if _ult:
+                st.markdown(f"<div class='rv-mod'>✎ {_ult}</div>", unsafe_allow_html=True)
             st.markdown(f"<div class='cb-en' style='font-size:15px'>{p.get('enunciado', '(la pregunta ya no está en la base de datos)')}</div>"
                         + "".join(f"<div class='cb-op{' ok' if j == corr else ''}'>{'abcd'[j]}) {o}{' ✓' if j == corr else ''}</div>"
                                   for j, o in enumerate(ops[:4])), unsafe_allow_html=True)
@@ -608,6 +641,7 @@ def _revisar(eid: str):
                 with st.expander("Solución desarrollada"):
                     st.markdown(sol)
             opc = RV.sobre_test(p)
+            datos = {**p, "_tipo": "T", "_excluir": test}
         elif t_ == "D":
             q = dev[k - 1]
             n2.markdown(f"<div class='pv-meta'><b>D{k}.</b><span class='id'>{q.get('banco_id') or 'nueva'}</span>"
@@ -619,14 +653,19 @@ def _revisar(eid: str):
                     f"<small>± {DU.g(DU._f(x.get('incremento'), 0))}</small></div>"
                     for x in DU.criterios_export(q)), unsafe_allow_html=True)
             opc = RV.sobre_dev(q)
+            datos = {**q, "_tipo": "D"}
+            _ult = HI.ultima(q.get("banco_id"), mt.get("inicio", "")) if q.get("banco_id") else ""
+            if _ult:
+                st.markdown(f"<div class='rv-mod'>✎ {_ult}</div>", unsafe_allow_html=True)
         else:
             n2.markdown("<b>Examen en general</b><div class='devq-s'>Longitud, reparto de temas, dificultad, puntuación…</div>",
                         unsafe_allow_html=True)
             opc = RV.SOBRE_GENERAL
+            datos = None
         if t_ != "G":
             RV.marcar_visto(eid, key)
         st.markdown("<div class='dev-hd' style='margin-top:10px'>Conversaciones</div>", unsafe_allow_html=True)
-        RV.ui_hilos(eid, key, opc, es_autor, f"v{pos}")
+        RV.ui_hilos(eid, key, opc, es_autor, f"v{pos}", datos=datos if row.get("Estado") == "En revisión" else None)
 
 
 def _dif_dk(d) -> str:
