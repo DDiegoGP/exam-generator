@@ -3905,6 +3905,7 @@ def _ejecutar_export(previa: bool = False):
         # Constantes / Datos físicos
         "datos_df": lib.get_datos_df(st.session_state.get("excel_dfs", {})),
         # Estilo visual
+        "diseno":           cfg.get("diseno", "actual"),
         "color_scheme":     cfg.get("color_scheme", "azul"),
         "tipografia":       cfg.get("tipografia",   "cm"),
         "font_size":        cfg.get("font_size",    12),
@@ -5183,6 +5184,17 @@ with tab_exp:
         with _g_fmt:
             # ── Formato: aspecto general · cabecera y pie · preguntas · versión con soluciones · archivos ──
             with _sec_exp("Aspecto general", True):
+                _dis_opts = {"actual": "De siempre: cabecera en recuadro",
+                             "institucional": "Institucional: modelo en grande, casillas del DNI y cuadro de calificación",
+                             "formulario": "Formulario oficial: cabecera y datos del alumno en una tabla",
+                             "editorial": "Editorial: título grande, filetes finos y sin recuadros",
+                             "banda": "Banda superior: banda de color e instrucciones al lado de los datos"}
+                _dis_cur = cfg.get("diseno", "actual") if cfg.get("diseno", "actual") in _dis_opts else "actual"
+                diseno = st.selectbox("Diseño de página", list(_dis_opts), index=list(_dis_opts).index(_dis_cur),
+                                      format_func=_dis_opts.get, key="exp_diseno",
+                                      help="Cambia la cabecera, los datos del alumno, las instrucciones, los títulos de "
+                                           "sección y la cabecera y el pie de las páginas. El resto de opciones de "
+                                           "Formato se aplican igual en todos los diseños. Solo en el PDF (LaTeX), no en Word.")
                 fa1, fa2 = st.columns([1.4, 1])
                 color_scheme = _seg(fa1, "Esquema de color", {"azul": "Azul", "ucm": "Granate UCM", "byn": "Blanco y negro"},
                                     "exp_color_scheme", cfg.get("color_scheme", "azul"))
@@ -5351,7 +5363,7 @@ with tab_exp:
             "anc_chk": anclaje_auto, "anc_txt": anclaje_extra,
             "preambulo_extra": preambulo_extra,
             # Estilo visual
-            "color_scheme": color_scheme, "tipografia": tipografia,
+            "diseno": diseno, "color_scheme": color_scheme, "tipografia": tipografia,
             "font_size": font_size_val,
             "espaciado": espaciado, "margenes": margenes,
             "cabecera_compacta": cabecera_compacta, "sin_recuadro": sin_recuadro,

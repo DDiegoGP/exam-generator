@@ -688,6 +688,70 @@ def _gen_caja_alumno_latex(campos: list) -> str:
     )
 
 
+DISENOS_PAGINA = ("institucional", "formulario", "editorial", "banda")
+
+
+def _gen_datos_alumno_diseno(campos: list, diseno: str, instr: str = "", partes: list | None = None) -> str:
+    """Datos del alumno para los diseños de página nuevos (usa \\etiq, \\celdaform y \\casillas del .sty)."""
+    if not campos:
+        return ''
+    n, d, g, f = ('nombre' in campos), ('dni' in campos), ('grupo' in campos), ('firma' in campos)
+    hueco = r'\rule{0pt}{6mm}'
+    if diseno == 'formulario':          # continúa la tabla de la cabecera
+        filas = []
+        if n or g:
+            filas.append((r'\celdaform{Apellidos y nombre}{' + hueco + '}' if n else '') +
+                         (' & ' + (r'\celdaform{Grupo}{' + hueco + '}' if g else '')))
+        if d or f:
+            filas.append((r'\celdaform{DNI / NIU}{\casillas{9}}' if d else '') +
+                         (' & ' + (r'\celdaform{Firma}{\rule{0pt}{9mm}}' if f else '')))
+        return ('\\noindent{\\renewcommand{\\arraystretch}{1.1}\\begin{tabularx}{\\linewidth}{|X|p{0.32\\linewidth}|}\n'
+                + ''.join(fl + r' \\ \hline' + '\n' for fl in filas)
+                + '\\end{tabularx}}\\par\\vspace{1mm}\n')
+    if diseno == 'editorial':           # una línea con subrayados, sin recuadro
+        l1 = []
+        if n:
+            l1.append(r'Apellidos y nombre \hrulefill')
+        if g:
+            l1.append(r'Grupo \rule{14mm}{.4pt}')
+        l2 = []
+        if d:
+            l2.append(r'DNI / NIU \rule{38mm}{.4pt}')
+        if f:
+            l2.append(r'Firma \rule{55mm}{.4pt}')
+        out = ''
+        if l1:
+            out += '\\noindent{\\small ' + r'\quad '.join(l1) + '}\\par\\vspace{5mm}\n'
+        if l2:
+            out += '\\noindent{\\small ' + r'\hfill '.join(l2) + '}\\par\\vspace{5mm}\n'
+        return out
+    # institucional y banda: campos con etiqueta pequeña y subrayado
+    def campo(et, ancho, cont=None):
+        return (r'\begin{minipage}[t]{' + ancho + r'}\etiq{' + et + r'}\\[0.5mm]'
+                + (cont or r'\rule{0pt}{5mm}\hrulefill') + r'\end{minipage}')
+    fila1 = [campo('Apellidos y nombre', r'0.66\linewidth') if n else '', campo('Grupo', r'0.28\linewidth') if g else '']
+    fila2 = [campo('DNI / NIU', r'0.5\linewidth', r'\casillas{9}') if d else '', campo('Firma', r'0.44\linewidth') if f else '']
+    cuerpo = '\n'.join(r'\noindent ' + r'\hfill '.join(x for x in fila if x) + r'\par\vspace{3mm}'
+                       for fila in (fila1, fila2) if any(fila))
+    if diseno == 'institucional':
+        partes = partes or ['Nota']
+        nota = (r'\begin{tabular}{|' + 'c|' * (len(partes) + (1 if len(partes) > 1 else 0)) + r'}\hline '
+                + ' & '.join(r'\etiq{' + p + '}' for p in partes + (['Total'] if len(partes) > 1 else []))
+                + r' \\ ' + ' & '.join([r'\rule{0pt}{9mm}\hspace{13mm}'] * (len(partes) + (1 if len(partes) > 1 else 0)))
+                + r' \\ \hline\end{tabular}')
+        return ('\\noindent\\begin{tcolorbox}[colback=white,colframe=secundario,arc=1mm,boxrule=0.6pt,'
+                'left=4mm,right=4mm,top=3mm,bottom=1mm]\n' + cuerpo + '\n\\end{tcolorbox}\n'
+                + '\\vspace{1mm}\\noindent\\hfill{\\small\\etiq{Calificación}\\quad ' + nota + '}\\par\\vspace{3mm}\n')
+    # banda: datos a la izquierda e instrucciones en una columna estrecha a la derecha
+    if instr:
+        return ('\\noindent\\begin{minipage}[t]{0.6\\linewidth}\\vspace{0pt}\n'
+                + cuerpo.replace(r'0.66\linewidth', r'0.62\linewidth').replace(r'0.28\linewidth', r'0.32\linewidth')
+                .replace(r'0.5\linewidth', r'0.56\linewidth').replace(r'0.44\linewidth', r'0.38\linewidth')
+                + '\n\\end{minipage}\\hfill\\begin{minipage}[t]{0.36\\linewidth}\\vspace{0pt}\n'
+                + '\\instrucciones{' + instr + '}\n\\end{minipage}\\par\\vspace{3mm}\n')
+    return cuerpo + '\n\\vspace{2mm}\n'
+
+
 def _gen_seccion_info(pts: str, penalizacion: str) -> str:
     r"""Combina puntos y penalización en una cadena para \seccionexamen."""
     parts = []
@@ -1957,6 +2021,9 @@ def generar_latex_strings(master, nombre, cfg, modo_solucion=False) -> dict:
     _dos = cfg.get('dos_por_hoja', False)
     if _dos:
         _pkg_opts.append('dos_por_hoja')
+    _diseno = cfg.get('diseno', 'actual')
+    if _diseno in DISENOS_PAGINA:
+        _pkg_opts.append(f'diseno_{_diseno}')
     _pkg_opts_str = ','.join(_pkg_opts)
 
     # ── Plantilla por defecto (se elige según dos_por_hoja) ─────────────────
@@ -2041,14 +2108,22 @@ def generar_latex_strings(master, nombre, cfg, modo_solucion=False) -> dict:
         logo_path = cfg.get('logo_path', '')
         tex = tex.replace('[[LOGO_CMD]]', f'\\logo{{{logo_path}}}' if logo_path else '')
 
-        # Caja alumno (omitir si sin_recuadro)
-        _caja = '' if cfg.get('sin_recuadro', False) else _gen_caja_alumno_latex(campos_alumno)
+        # Caja alumno (omitir si sin_recuadro) — según el diseño de página
+        instr = cfg.get('instr_gen', '').strip()
+        _instr_tex = _escape_latex(instr) if instr else ''
+        _partes = [p for p, hay in (('Parte I', bool(cfg.get('fundamentales_data'))), ('Parte II', bool(m.get('preguntas')))) if hay]
+        if cfg.get('sin_recuadro', False):
+            _caja = ''
+        elif _diseno in DISENOS_PAGINA:
+            _caja = _gen_datos_alumno_diseno(campos_alumno, _diseno, _instr_tex, _partes if len(_partes) > 1 else ['Nota'])
+        else:
+            _caja = _gen_caja_alumno_latex(campos_alumno)
         tex = tex.replace('[[CAJA_ALUMNO]]', _caja)
 
-        # Instrucciones
-        instr = cfg.get('instr_gen', '').strip()
+        # Instrucciones (en el diseño «banda» van junto a los datos del alumno)
+        _instr_junto = _diseno == 'banda' and not cfg.get('sin_recuadro', False) and bool(campos_alumno)
         tex = tex.replace('[[INSTRUCCIONES_TEX]]',
-                          '\\instrucciones{' + _escape_latex(instr) + '}\n' if instr else '')
+                          '\\instrucciones{' + _instr_tex + '}\n' if instr and not _instr_junto else '')
 
         # ── Estilo de numeración configurable ────────────────────────────────
         estilo_num = cfg.get('estilo_num', 'cuadrado')
@@ -2121,7 +2196,8 @@ def generar_latex_strings(master, nombre, cfg, modo_solucion=False) -> dict:
                 ) if img_name else ''
                 _modo_c = c.get('modo', 'markdown')
 
-                bloque_fund += '\\item \\begin{minipage}[t]{\\linewidth}\n'
+                # Con apartados puede partirse entre apartados (si no, una pregunta larga deja media página en blanco)
+                bloque_fund += ('\\item \\begin{minipage}[t]{\\linewidth}\n' if not _subapts else '\\item ')
                 if img_name and img_pos == 'encima':
                     bloque_fund += _img_cmd
                 bloque_fund += pts_prefix + _markdown_to_latex(c['txt'], _modo_c) + '\n'
@@ -2149,7 +2225,8 @@ def generar_latex_strings(master, nombre, cfg, modo_solucion=False) -> dict:
                         _apt_pts_str = f' \\textit{{({_apt_pts} pt)}}' if _apt_pts else ''
                         _apt_enun = _markdown_to_latex(_apt.get('enunciado', ''), _modo_c)
                         _apt_esp  = str(_apt.get('espacio') or '5cm').strip() or '5cm'
-                        bloque_fund += f'\\item{_apt_pts_str} {_apt_enun}\n'
+                        # cada apartado va entero (enunciado + su espacio o su solución) en la misma página
+                        bloque_fund += f'\\item \\begin{{minipage}}[t]{{\\linewidth}}{_apt_pts_str} {_apt_enun}\n'
                         if modo_solucion:
                             bloque_fund += f'\\par\\textit{{[Espacio ({_apt_esp})]}}\n'
                             _apt_sol = str(_apt.get('solucion') or '').strip()
@@ -2157,6 +2234,7 @@ def generar_latex_strings(master, nombre, cfg, modo_solucion=False) -> dict:
                                 bloque_fund += _render_sol_block(_apt_sol, _modo_c, _estilo_sol)
                         else:
                             bloque_fund += f'\\espaciorespuesta[{_apt_esp}]{_paut}\n'
+                        bloque_fund += '\\end{minipage}\n'
                     bloque_fund += '\\end{enumerate}\n'
                 else:
                     # ── Pregunta sin subapartados ─────────────────────────────
@@ -2169,7 +2247,7 @@ def generar_latex_strings(master, nombre, cfg, modo_solucion=False) -> dict:
                     else:
                         bloque_fund += f'\\espaciorespuesta[{h_base}]{_paut}\n'
 
-                bloque_fund += '\\end{minipage}\n\n'
+                bloque_fund += ('\\end{minipage}\n\n' if not _subapts else '\n\n')
             bloque_fund += '\\end{enumerate}\n'
             if not modo_solucion and cfg.get('notacal_dev', False):
                 bloque_fund += _gen_notacal_dev(fund_data, pts_fund)
@@ -2210,18 +2288,17 @@ def generar_latex_strings(master, nombre, cfg, modo_solucion=False) -> dict:
                     bloque_test += f'\\infopregunta{{{_b}}}{{{_t}}}{{{_d}}}\n'
                 # Opciones: 1 columna o 2 columnas
                 if opciones_cols == 2:
-                    bloque_test += '\\begin{enumerate}[label=\\textcolor{secundario}{\\textbf{\\alph*)}},leftmargin=2em,itemsep=0.3em,topsep=0.2em]\n'
+                    bloque_test += '\\par\\vspace{0.2em}\n'
                     for i in range(0, 4, 2):
-                        txt0 = _escape_latex(ops[i])
-                        txt1 = _escape_latex(ops[i+1]) if i+1 < len(ops) else ''
-                        if modo_solucion:
-                            if i   == idx_c: txt0 = _fmt_sol_latex(txt0, cfg)
-                            if i+1 == idx_c: txt1 = _fmt_sol_latex(txt1, cfg)
-                        bloque_test += (
-                            f'\\item \\begin{{minipage}}[t]{{0.44\\linewidth}}{txt0}\\end{{minipage}}'
-                            f'\\hfill'
-                            f'\\begin{{minipage}}[t]{{0.44\\linewidth}}{txt1}\\end{{minipage}}\n'
-                        )
+                        celdas = []
+                        for j in (i, i + 1):
+                            txt = _escape_latex(ops[j]) if j < len(ops) else ''
+                            if modo_solucion and j == idx_c:
+                                txt = _fmt_sol_latex(txt, cfg)
+                            celdas.append(
+                                f'\\begin{{minipage}}[t]{{0.46\\linewidth}}\\hangindent=1.7em\\hangafter=1'
+                                f'\\makebox[1.7em][l]{{\\textcolor{{secundario}}{{\\textbf{{{"abcd"[j]})}}}}}}{txt}\\end{{minipage}}')
+                        bloque_test += '\\noindent\\hspace{2em}' + '\\hfill'.join(celdas) + '\\par\\vspace{0.3em}\n'
                 else:
                     bloque_test += '\\begin{enumerate}[label=\\textcolor{secundario}{\\textbf{\\alph*)}},leftmargin=2em,itemsep=0.3em,topsep=0.2em]\n'
                     for i in range(4):
@@ -2229,7 +2306,7 @@ def generar_latex_strings(master, nombre, cfg, modo_solucion=False) -> dict:
                         if modo_solucion and i == idx_c:
                             txt_op = _fmt_sol_latex(txt_op, cfg)
                         bloque_test += f'\\item {txt_op}\n'
-                bloque_test += '\\end{enumerate}\n'
+                    bloque_test += '\\end{enumerate}\n'
                 bloque_test += '\\end{minipage}\n\n'
             bloque_test += '\\end{enumerate}\n'
             if not modo_solucion and cfg.get('notacal_test', False):

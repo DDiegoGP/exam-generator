@@ -423,7 +423,7 @@ def descartar_fijado(nombre: str = ""):
 # ── cambios desde la última preparación ─────────────────────────────────────
 _CLAVES_MODELO = {"vers": "Número de modelos", "ord": "Orden de las preguntas", "bar": "Barajar respuestas",
                   "anc_chk": "Anclaje de opciones", "anc_txt": "Frases de anclaje", "partes_modo": "Partes del examen"}
-_ETIQ = {"inst": "Institución", "asig": "Asignatura", "tipo": "Tipo de examen", "fecha": "Fecha", "tiem": "Tiempo",
+_ETIQ = {"diseno": "Diseño de página", "inst": "Institución", "asig": "Asignatura", "tipo": "Tipo de examen", "fecha": "Fecha", "tiem": "Tiempo",
          "file": "Nombre del examen", "ins": "Instrucciones", "h1": "Cabecera de desarrollo", "h2": "Cabecera de test",
          "tit_fund": "Título de desarrollo", "tit_test": "Título de test", "campos_alumno": "Campos del alumno",
          "tipografia": "Tipografía", "color_scheme": "Esquema de color", "font_size": "Tamaño de letra",
