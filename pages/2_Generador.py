@@ -1183,6 +1183,132 @@ def _historial_cambios():
                        "(también se puede deshacer).")
 
 
+def _revision_activa() -> tuple:
+    """(ID del examen en revisión, {pregunta: (abiertas, total)}) si el examen actual está en revisión."""
+    import revision as RV
+    nombre = (st.session_state.get("exam_cfg") or {}).get("file", "")
+    row = RV.fila_examen(nombre) if nombre else None
+    if not row or row.get("Estado") != "En revisión":
+        return "", {}
+    try:
+        return nombre, RV.resumen(RV.eventos(nombre))
+    except Exception:
+        return nombre, {}
+
+
+def _tab_revision():
+    """Generador › Revisión: enviar el examen a los compañeros y seguir sus comentarios."""
+    import revision as RV
+    ss = st.session_state
+    cfg = ss.get("exam_cfg") or {}
+    nombre = cfg.get("file", "")
+    row = RV.fila_examen(nombre) if nombre else None
+    activa = bool(row) and row.get("Estado") == "En revisión"
+    if not activa:
+        if not ss.get("export_files"):
+            st.info("Prepara primero los archivos en «Ver y exportar» (① Preparar archivos). Después podrás enviar "
+                    "el examen a revisión para que lo comenten tus compañeros.")
+            return
+        if not ss.get("_gsheets_id"):
+            st.warning("La revisión necesita que la base de datos sea un Google Sheet compartido con tus compañeros "
+                       "(ahora estás trabajando con un Excel). Conéctate a la base de datos de Google desde «Base de datos».")
+        if row and row.get("Estado") == "Revisado":
+            st.caption("La revisión anterior de este examen terminó. Puedes enviarlo de nuevo si hace falta.")
+        with st.container(border=True, key="rv_envio"):
+            st.markdown("<div class='exp-paso'>Enviar a revisión</div><div class='exp-st'>Tus compañeros verán el examen en "
+                        "Exámenes › «En revisión» y podrán comentar pregunta a pregunta. Tú decides qué cambiar.</div>",
+                        unsafe_allow_html=True)
+            comp = [(e, n) for e, n in RV.compartida_con() if e != RV.yo()]
+            if comp:
+                nom_de = dict(comp)
+                inv = st.multiselect("Profesores (con acceso a la base de datos)", [e for e, _ in comp],
+                                     default=[e for e, _ in comp], format_func=lambda e: f"{nom_de.get(e, e)} · {e}",
+                                     key="rv_inv")
+                otros = st.text_input("Otros correos (separados por comas)", key="rv_otros")
+            else:
+                inv = []
+                otros = st.text_area("Correos de los profesores (separados por comas)", key="rv_otros", height=70,
+                                     help="No se ha podido leer con quién está compartida la base de datos.")
+            inv = list(dict.fromkeys(inv + [x.strip().lower() for x in otros.replace(";", ",").split(",") if "@" in x]))
+            c1, c2 = st.columns([1, 1.6], vertical_alignment="bottom")
+            lim = c1.date_input("Comentarios hasta", datetime.date.today() + datetime.timedelta(days=7),
+                                format="DD/MM/YYYY", key="rv_lim")
+            vb = _seg(c2, "Visto bueno", {"no": "Sin visto bueno", "opcional": "Opcional", "todos": "De todos"},
+                      "rv_vb", "opcional")
+            msg = st.text_area("Mensaje para los compañeros", key="rv_msg", height=80,
+                               placeholder="ej.: Os paso el ordinario de enero. Me interesa sobre todo vuestra opinión del bloque III.")
+            correo = st.checkbox("Avisar por correo (se abrirá tu correo con el mensaje preparado; solo tienes que enviarlo)",
+                                 value=True, key="rv_correo")
+            if st.button("Enviar a revisión", type="primary", key="rv_enviar", disabled=not inv):
+                RV.enviar(nombre, E.contenido(), inv, lim.isoformat(), msg.strip(), vb)
+                ss["_rv_avisar"] = bool(correo)
+                notify("✅ Examen enviado a revisión.")
+                st.rerun()
+        return
+
+    meta = RV.meta(row)
+    ev = RV.eventos(nombre)
+    c = __import__("analisis_lib")._j(row.get("Contenido", ""), {})
+    n_total = len(c.get("test") or []) + len(c.get("dev") or [])
+    lim = E.fecha_es(meta.get("limite", ""))
+    link = RV.enlace(nombre)
+    with st.container(border=True, key="rv_panel"):
+        h1, h2 = st.columns([3, 1.3], vertical_alignment="center")
+        h1.markdown(f"<div class='dev-hd'>En revisión · vuelta {meta.get('vuelta', 1)} · comentarios hasta el {lim}</div>"
+                    f"<b style='font-size:1.1rem'>{nombre}</b><div class='devq-s'>Enviado el {meta.get('enviado', '')} por "
+                    f"{meta.get('autor_nombre', '')}</div>", unsafe_allow_html=True)
+        if h2.button("Actualizar", key="rv_refresh", use_container_width=True):
+            RV.leer(forzar=True)
+            st.rerun()
+        cuerpo = ((meta.get("mensaje", "") + "\n\n") if meta.get("mensaje") else "") + \
+            f"Comentarios hasta el {lim}.\n\nEnlace a la revisión en la app:\n{link}\n"
+        mt = RV.mailto(meta.get("invitados") or [], f"Revisión del examen {nombre}", cuerpo)
+        if ss.pop("_rv_avisar", False):
+            st.success("Examen enviado. Avisa a tus compañeros con el correo ya preparado:")
+        b1, b2 = st.columns([1.2, 3], vertical_alignment="center")
+        b1.link_button("Abrir el correo para avisar", mt, use_container_width=True)
+        b2.code(link, language=None)
+        hs = RV.hilos(ev)
+        ab = sum(1 for h in hs if not h["cierre"])
+        vis = RV.vistas(ev)
+        st.markdown(f"<div class='rv-kpis'><div><b>{ab}</b><span>abiertas</span></div><div><b>{len(hs) - ab}</b><span>cerradas</span></div>"
+                    f"<div><b>{len(meta.get('invitados') or [])}</b><span>invitados</span></div></div>", unsafe_allow_html=True)
+        st.markdown("".join(f"<div class='rv-p'><span class='rv-av' style='background:{RV.color(e)}'>{RV.iniciales(e.split('@')[0].replace('.', ' '))}</span>"
+                            f"<span>{e}</span><small>ha visto {vis.get(e, 0)} de {n_total}</small></div>"
+                            for e in (meta.get("invitados") or [])), unsafe_allow_html=True)
+
+    st.markdown("<div class='sec-title' style='margin-top:12px'>Conversaciones</div>", unsafe_allow_html=True)
+    if not hs:
+        st.caption("Aún no hay comentarios. Aparecerán aquí y junto a cada pregunta en «Generar».")
+    df = ss.df_preguntas.set_index("ID_Pregunta")
+    dev = c.get("dev") or []
+    import desarrollo_ui as _DU
+    grupos = {}
+    for h in hs:
+        grupos.setdefault(h["pregunta"], []).append(h)
+    orden_t = {pid: k for k, pid in enumerate(c.get("test") or [])}
+    for clave, lista in sorted(grupos.items(), key=lambda kv: (kv[0] != RV.GENERAL, orden_t.get(kv[0], 999), kv[0])):
+        a = sum(1 for h in lista if not h["cierre"])
+        if clave == RV.GENERAL:
+            tit, opc = "Examen en general", RV.SOBRE_GENERAL
+        elif clave in df.index:
+            p = df.loc[clave].to_dict(); p["ID_Pregunta"] = clave
+            tit, opc = f"Pregunta {orden_t.get(clave, 0) + 1} · {clave}", RV.sobre_test(p)
+        else:
+            q = next((_DU.normalizar(x) for n, x in enumerate(dev, 1) if RV.clave_dev(x, n) == clave), None)
+            tit, opc = f"Desarrollo · {clave}", (RV.sobre_dev(q) if q else {"pregunta": "la pregunta"})
+        with st.expander(f"{tit} — {a} abiertas de {len(lista)}", expanded=a > 0):
+            RV.ui_hilos(nombre, clave, opc, True, f"r_{clave}", nuevo=False)
+    st.divider()
+    t1, t2 = st.columns([3, 1.3], vertical_alignment="center")
+    t1.caption("Cuando hayas incorporado los comentarios, termina la revisión. Después podrás darlo por definitivo en "
+               "«Ver y exportar».")
+    if t2.button("Terminar la revisión", key="rv_terminar", use_container_width=True):
+        RV.terminar(nombre)
+        notify("Revisión terminada.")
+        st.rerun()
+
+
 def _avisos_preguntas(cache):
     """{ID: [(texto, clase)]} con: usada hace poco, sin solución y lo que digan los análisis guardados."""
     import analisis_lib as _A
@@ -1334,6 +1460,7 @@ def _preview_bitacora(cache, show_sol, vista):
     pts_test = DU._f(cfg.get("pts_test"), 0)
     filtro = ss.get("pv_filtro")
     fijas = set(get_sel_ids())
+    _rv_nom, _rv_res = _revision_activa()
 
     col_m, col_p = st.columns([1, 0.36], gap="medium")
     with col_m:
@@ -1402,7 +1529,9 @@ def _preview_bitacora(cache, show_sol, vista):
                         hm, ha = st.columns([3, 2.1], vertical_alignment="center")
                         chips = (f"<span class='pv-chip {'f' if dl == 'facil' else ('d' if dl == 'dificil' else 'm')}'>{p.get('dificultad', '')}</span>"
                                  + ("<span class='pv-chip ok'>fija</span>" if pid in fijas else "")
-                                 + "".join(f"<span class='pv-chip {c}'>{t}</span>" for t, c in av))
+                                 + "".join(f"<span class='pv-chip {c}'>{t}</span>" for t, c in av)
+                                 + (f"<span class='pv-chip {'w' if _rv_res[pid][0] else 'n'}'>💬 {_rv_res[pid][0]} abiertas de {_rv_res[pid][1]}</span>"
+                                    if pid in _rv_res else ""))
                         hm.markdown(f"<div class='pv-meta'><b>{i + 1}.</b><span class='id'>{pid}</span>"
                                     f"<span>T{str(p.get('Tema', '')).removesuffix('.0')}</span>{chips}</div>",
                                     unsafe_allow_html=True)
@@ -1433,6 +1562,10 @@ def _preview_bitacora(cache, show_sol, vista):
                                         st.markdown(f"{t} ✓")
                                 else:
                                     st.markdown(t)
+                        if pid in _rv_res:
+                            import revision as _RV
+                            with st.expander(f"Conversaciones de la revisión · {_rv_res[pid][0]} abiertas de {_rv_res[pid][1]}"):
+                                _RV.ui_hilos(_rv_nom, pid, _RV.sobre_test(p), True, f"g{i}", nuevo=False)
         if accion:
             t, i = accion
             if t == "cambiar":
@@ -1588,7 +1721,7 @@ def _historial_bd():
     if m:
         exs = exs[exs["_est"] == m]
     exs = exs.assign(_ord=exs["Actualizado"].where(exs["Actualizado"] != "", exs["Fecha"])).sort_values("_ord", ascending=False)
-    k_est = {"Borrador": "w", "Exportado": "f", "Importado": "u"}
+    k_est = {"Borrador": "w", "Exportado": "f", "Importado": "u", "En revisión": "w", "Revisado": "m"}
     with st.container(border=True, key="card_hist_bd"):
         if exs.empty:
             st.caption("No hay exámenes de este tipo.")
@@ -1605,7 +1738,7 @@ def _historial_bd():
             h = st.columns([3.2, 1.0, 1.1, 1.3, 0.9, 0.9], vertical_alignment="center")
             h[0].markdown(f"<div class='devq-t'>{r['Nombre'] or r['ID_Examen']}{' · abierto ahora' if actual else ''}</div>"
                           f"<div class='devq-s'>{meta}</div>", unsafe_allow_html=True)
-            h[1].markdown(f"<span class='tag tag-{k_est[r['_est']]}'>{r['_est']}</span>", unsafe_allow_html=True)
+            h[1].markdown(f"<span class='tag tag-{k_est.get(r['_est'], 'n')}'>{r['_est']}</span>", unsafe_allow_html=True)
             h[2].markdown(f"<span class='devq-s'>{E.fecha_es(r['Actualizado'] or r['Fecha'])[:16]}</span>", unsafe_allow_html=True)
             h[3].markdown(f"<span class='devq-s'>{(r['Usuario'] or '').split('@')[0]}</span>", unsafe_allow_html=True)
             if h[4].button("Abrir", key=f"hb_open_{r['ID_Examen']}", type="primary", use_container_width=True,
@@ -1728,8 +1861,8 @@ def _cobertura_seleccion(sel_ids, df):
                 unsafe_allow_html=True)
 
 
-tab_sel, tab_dev, tab_prev, tab_exp, tab_hist = st.tabs(
-    ["🔢 Selección", "✍️ Desarrollo", "👁️ Generar", "💾 Ver y exportar", "📋 Historial"]
+tab_sel, tab_dev, tab_prev, tab_exp, tab_rev, tab_hist = st.tabs(
+    ["🔢 Selección", "✍️ Desarrollo", "👁️ Generar", "💾 Ver y exportar", "💬 Revisión", "📋 Historial"]
 )
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -5475,6 +5608,9 @@ with tab_exp:
 # ─────────────────────────────────────────────────────────────────────────────
 # TAB 5 · HISTORIAL
 # ─────────────────────────────────────────────────────────────────────────────
+with tab_rev:
+    _tab_revision()
+
 with tab_hist:
     if get_estilo() == "clasico":
         st.subheader("Historial de exámenes generados")

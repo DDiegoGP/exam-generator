@@ -48,7 +48,8 @@ _bank = df_preg.set_index("ID_Pregunta").to_dict("index") if not df_preg.empty e
 exs = A.get_examenes(dfs)
 _ex_lbl = {r["ID_Examen"]: f'{r["Curso"]} · {r["Convocatoria"] or "—"} · {r["Nombre"]}' for _, r in exs.iterrows()}
 data = _ss.get("an_data")          # Excel del corrector subido en Análisis (para proponer claves)
-_TAG_EST = {"Borrador": "w", "Exportado": "f", "Importado": "u", "Manual": "n"}
+_TAG_EST = {"Borrador": "w", "Exportado": "f", "Importado": "u", "Manual": "n", "En revisión": "w", "Revisado": "m",
+            "Sustituido": "n"}
 
 
 def _est(r) -> str:
@@ -467,8 +468,11 @@ def _ficha(row):
                     + "".join(f"<div class='exf-b'><span>{b}</span><div class='exf-bar'><div style='width:{100 * n / mx:.0f}%'></div></div><b>{n}</b></div>"
                               for b, n in sorted(blq.items(), key=lambda kv: kv[0])), unsafe_allow_html=True)
     st.write("")
+    if est == "En revisión" and st.button("Revisar", type="primary", key="exf_rev", use_container_width=True):
+        _ss["_rev_abrir"] = row["ID_Examen"]
+        st.rerun()
     b1, b2 = st.columns(2)
-    if b1.button("Analizar", type="primary", key="exf_an", use_container_width=True, disabled=est == "Borrador" or not mods):
+    if b1.button("Analizar", type="primary" if est != "En revisión" else "secondary", key="exf_an", use_container_width=True, disabled=est == "Borrador" or not mods):
         _ss["_an_exam_next"] = row["ID_Examen"]
         st.switch_page("pages/5_Analisis.py")
     if b2.button("Abrir en el Generador", key="exf_gen", use_container_width=True,
@@ -500,7 +504,138 @@ def _ficha(row):
             _ss.pop("_exf_del", None); st.rerun()
 
 
+def _pendientes_revision():
+    import revision as RV
+    pend = []
+    for r in RV.en_revision().to_dict("records"):
+        mt = RV.meta(r)
+        if RV.yo() and (RV.yo() in [x.lower() for x in mt.get("invitados") or []] or RV.yo() == mt.get("autor")):
+            pend.append((r, mt))
+    if not pend:
+        return
+    with st.container(border=True, key="rv_pend"):
+        st.markdown(f"<div class='exp-paso'>Exámenes en revisión · {len(pend)}</div>", unsafe_allow_html=True)
+        for r, mt in pend:
+            c1, c2 = st.columns([4, 1], vertical_alignment="center")
+            c1.markdown(f"<b>{r['Nombre']}</b><div class='devq-s'>Lo prepara {mt.get('autor_nombre', '')} · comentarios hasta el "
+                        f"{_fecha(mt.get('limite', ''))}{' · eres el autor' if RV.yo() == mt.get('autor') else ''}</div>",
+                        unsafe_allow_html=True)
+            if c2.button("Revisar", type="primary", key=f"rvp_{r['ID_Examen']}", use_container_width=True):
+                _ss["_rev_abrir"] = r["ID_Examen"]
+                st.rerun()
+
+
+def _revisar(eid: str):
+    """Pantalla de revisión de un compañero: mapa de preguntas, la pregunta elegida y sus conversaciones."""
+    import revision as RV
+    import desarrollo_ui as DU
+    row = RV.fila_examen(eid)
+    if st.button("← Volver a Exámenes", key="rv_volver"):
+        _ss.pop("_rev_abrir", None)
+        st.rerun()
+    if not row:
+        st.warning("No se encuentra ese examen en la base de datos (¿estás conectado a la base de datos correcta?).")
+        return
+    c = A._j(row.get("Contenido", ""), {})
+    mt = c.get("revision", {})
+    es_autor = RV.yo() == mt.get("autor")
+    test = [p for p in (c.get("test") or [])]
+    dev = [DU.normalizar(q) for q in (c.get("dev") or [])]
+    claves = ([("T", k, pid) for k, pid in enumerate(test)] + [("D", n, RV.clave_dev(q, n)) for n, q in enumerate(dev, 1)]
+              + [("G", 0, RV.GENERAL)])
+    sel_k = f"rv_sel_{eid}"
+    if _ss.get(sel_k) not in [x[2] for x in claves]:
+        _ss[sel_k] = claves[0][2]
+    ev = RV.eventos(eid)
+    res = RV.resumen(ev)
+    vis = RV.vistas(ev)
+    n_tot = len(test) + len(dev)
+    with st.container(border=True, key="rv_cab"):
+        h1, h2, h3 = st.columns([3.2, 0.9, 1], vertical_alignment="center")
+        h1.markdown(f"<div class='dev-hd'>{row.get('Estado', '')} · comentarios hasta el {_fecha(mt.get('limite', ''))}</div>"
+                    f"<b style='font-size:1.15rem'>{row['Nombre']}</b><div class='devq-s'>Lo prepara {mt.get('autor_nombre', '')}"
+                    + (f" · «{mt.get('mensaje', '')}»" if mt.get("mensaje") else "") + "</div>", unsafe_allow_html=True)
+        h2.markdown(f"<div class='rv-prog'><small>Has visto</small><b>{min(vis.get(RV.yo(), 0), n_tot)} de {n_tot}</b></div>",
+                    unsafe_allow_html=True)
+        if h3.button("Actualizar", key="rv_act", use_container_width=True, help="Ver los comentarios nuevos de los demás"):
+            RV.leer(forzar=True)
+            st.rerun()
+    col_m, col_q = st.columns([0.95, 3], gap="medium")
+    with col_m.container(border=True, key="rv_mapa"):
+        st.markdown("<div class='dev-hd'>Test</div>", unsafe_allow_html=True)
+        with st.container(horizontal=True, gap="small", key="rv_mapa_t"):
+            for t_, k, key in claves:
+                if t_ != "T":
+                    continue
+                d = _dif_dk(_bank.get(key, {}).get("dificultad", ""))
+                a, n = res.get(key, (0, 0))
+                if st.button(f"{k + 1}" + (f" · {n}" if n else ""), key=f"rvq_{d}_{'c' if a else 'n'}_{'s' if _ss[sel_k] == key else 'n'}_{k}",
+                             help=(f"{n} conversación(es), {a} abiertas" if n else "Sin comentarios")):
+                    _ss[sel_k] = key; st.rerun()
+        if dev:
+            st.markdown("<div class='dev-hd' style='margin-top:8px'>Desarrollo</div>", unsafe_allow_html=True)
+            with st.container(horizontal=True, gap="small", key="rv_mapa_d"):
+                for t_, k, key in claves:
+                    if t_ == "D":
+                        a, n = res.get(key, (0, 0))
+                        if st.button(f"D{k}" + (f" · {n}" if n else ""), key=f"rvq_m_{'c' if a else 'n'}_{'s' if _ss[sel_k] == key else 'n'}_d{k}"):
+                            _ss[sel_k] = key; st.rerun()
+        a, n = res.get(RV.GENERAL, (0, 0))
+        if st.button(f"Examen en general" + (f" · {n}" if n else ""), key="rv_gen", use_container_width=True,
+                     type="primary" if _ss[sel_k] == RV.GENERAL else "secondary"):
+            _ss[sel_k] = RV.GENERAL; st.rerun()
+        st.caption("El número es cuántas conversaciones tiene; el color, la dificultad.")
+    with col_q.container(border=True, key="rv_preg"):
+        pos = [x[2] for x in claves].index(_ss[sel_k])
+        t_, k, key = claves[pos]
+        n1, n2, n3 = st.columns([0.5, 4, 0.5], vertical_alignment="center")
+        if n1.button("‹", key="rv_prev", disabled=pos == 0, use_container_width=True):
+            _ss[sel_k] = claves[pos - 1][2]; st.rerun()
+        if n3.button("›", key="rv_next", disabled=pos == len(claves) - 1, use_container_width=True):
+            _ss[sel_k] = claves[pos + 1][2]; st.rerun()
+        if t_ == "T":
+            p = dict(_bank.get(key, {})); p["ID_Pregunta"] = key
+            ops = p.get("opciones_list") or []
+            corr = {"A": 0, "B": 1, "C": 2, "D": 3}.get(str(p.get("letra_correcta", "")).upper(), -1)
+            n2.markdown(f"<div class='pv-meta'><b>{k + 1}.</b><span class='id'>{key}</span><span>{nombre_bloque(str(p.get('bloque', '')))}"
+                        f" · T{str(p.get('Tema', '')).removesuffix('.0')}</span><span class='pv-chip {_dif_dk(p.get('dificultad', ''))}'>"
+                        f"{p.get('dificultad', '')}</span></div>", unsafe_allow_html=True)
+            st.markdown(f"<div class='cb-en' style='font-size:15px'>{p.get('enunciado', '(la pregunta ya no está en la base de datos)')}</div>"
+                        + "".join(f"<div class='cb-op{' ok' if j == corr else ''}'>{'abcd'[j]}) {o}{' ✓' if j == corr else ''}</div>"
+                                  for j, o in enumerate(ops[:4])), unsafe_allow_html=True)
+            sol = str(p.get("solucion", "") or "").strip()
+            if sol and sol not in ("nan", "None"):
+                with st.expander("Solución desarrollada"):
+                    st.markdown(sol)
+            opc = RV.sobre_test(p)
+        elif t_ == "D":
+            q = dev[k - 1]
+            n2.markdown(f"<div class='pv-meta'><b>D{k}.</b><span class='id'>{q.get('banco_id') or 'nueva'}</span>"
+                        f"<span>{DU.g(DU.puntos(q))} pt</span></div>", unsafe_allow_html=True)
+            st.markdown(DU.vista_html(q, True, k), unsafe_allow_html=True)
+            if q.get("criterios"):
+                st.markdown("<div class='dev-hd' style='margin-top:8px'>Rúbrica</div>" + "".join(
+                    f"<div class='rv-crit'><span>{x['desc']}</span><b>{DU.g(DU._f(x.get('pts'), 0))}</b>"
+                    f"<small>± {DU.g(DU._f(x.get('incremento'), 0))}</small></div>"
+                    for x in DU.criterios_export(q)), unsafe_allow_html=True)
+            opc = RV.sobre_dev(q)
+        else:
+            n2.markdown("<b>Examen en general</b><div class='devq-s'>Longitud, reparto de temas, dificultad, puntuación…</div>",
+                        unsafe_allow_html=True)
+            opc = RV.SOBRE_GENERAL
+        if t_ != "G":
+            RV.marcar_visto(eid, key)
+        st.markdown("<div class='dev-hd' style='margin-top:10px'>Conversaciones</div>", unsafe_allow_html=True)
+        RV.ui_hilos(eid, key, opc, es_autor, f"v{pos}")
+
+
+def _dif_dk(d) -> str:
+    d = str(d or "").lower().replace("á", "a").replace("í", "i")
+    return "f" if d.startswith("facil") else ("d" if d.startswith("dificil") else "m")
+
+
 def _lista():
+    _pendientes_revision()
     if exs.empty:
         st.info("Todavía no hay exámenes guardados. Se guardan al exportarlos desde el Generador (y los borradores "
                 "mientras trabajas); los anteriores se importan con «Importar examen anterior».")
@@ -508,13 +643,14 @@ def _lista():
     allx = exs.assign(_est=[_est(r) for r in exs.to_dict("records")])
     cnt = allx["_est"].value_counts().to_dict()
     with t1.container(key="pill_ex_f"):
-        f = st.radio("Mostrar", ["Todos", "Borradores", "Exportados", "Importados"], horizontal=True, key="ex_f",
+        _mapa_f = {"En revisión": "En revisión", "Borradores": "Borrador", "Exportados": "Exportado", "Importados": "Importado"}
+        f = st.radio("Mostrar", ["Todos", "En revisión", "Borradores", "Exportados", "Importados"], horizontal=True, key="ex_f",
                      label_visibility="collapsed",
-                     format_func=lambda x: f"{x} · {len(allx) if x == 'Todos' else cnt.get({'Borradores': 'Borrador', 'Exportados': 'Exportado', 'Importados': 'Importado'}[x], 0)}")
+                     format_func=lambda x: f"{x} · {len(allx) if x == 'Todos' else cnt.get(_mapa_f[x], 0)}")
     if t2.button("Importar examen anterior", type="primary", key="ex_imp", use_container_width=True):
         _imp_reset(); _ss["imp_paso"] = 1; st.rerun()
     q = st.text_input("Buscar", key="ex_q", placeholder="Buscar por nombre, curso o convocatoria…", label_visibility="collapsed")
-    m = {"Borradores": "Borrador", "Exportados": "Exportado", "Importados": "Importado"}.get(f)
+    m = {"En revisión": "En revisión", "Borradores": "Borrador", "Exportados": "Exportado", "Importados": "Importado"}.get(f)
     x = allx[allx["_est"] == m] if m else allx
     if q.strip():
         ql = q.strip().lower()
@@ -644,7 +780,9 @@ def _manual():
 
 # ══════════════════════════════════════════════════════════════════════════════
 paso = _ss.get("imp_paso")
-if paso == 2 and _ss.get("imp_res"):
+if _ss.get("_rev_abrir"):
+    _revisar(_ss["_rev_abrir"])
+elif paso == 2 and _ss.get("imp_res"):
     _imp_paso2(_ss["imp_res"])
 elif paso == 3 and _ss.get("imp_res"):
     _imp_paso3(_ss["imp_res"])

@@ -486,6 +486,9 @@ def connect_db_from_gsheets(token: dict, spreadsheet_url: str) -> tuple:
         dfs = {}
         existing_sheet_names = set()
         for ws in sh.worksheets():
+            if ws.title == "Rev_Comentarios":       # se lee bajo demanda (revision.py)
+                existing_sheet_names.add(ws.title)
+                continue
             try:
                 records = ws.get_all_records(numericise_ignore=["all"])
             except Exception:
@@ -666,6 +669,8 @@ def _google_oauth_url(cfg: dict) -> str:
         "access_type":   "offline",
         "prompt":        "select_account",
     }
+    if st.session_state.get("_deeplink"):          # al volver de Google se abre la revisión del enlace
+        params["state"] = json.dumps(st.session_state["_deeplink"])
     return "https://accounts.google.com/o/oauth2/auth?" + urllib.parse.urlencode(params)
 
 
@@ -708,8 +713,16 @@ def handle_oauth_callback():
         if not cfg.get("client_id"):
             return
         params = st.query_params
+        if "rev" in params:                        # enlace de un correo de revisión
+            st.session_state["_deeplink"] = {"rev": params.get("rev", ""), "db": params.get("db", "")}
         if "code" not in params:
+            _procesar_enlace(cfg)
             return
+        if params.get("state"):
+            try:
+                st.session_state["_deeplink"] = json.loads(params["state"])
+            except ValueError:
+                pass
         # Evitar doble intercambio si ya estamos autenticados
         if "google_token" in st.session_state:
             st.query_params.clear()
@@ -720,11 +733,36 @@ def handle_oauth_callback():
             userinfo = _google_userinfo(token.get("access_token", ""))
         st.session_state["google_token"]      = token
         st.session_state["google_user_email"] = userinfo.get("email", "")
+        st.session_state["google_user_name"]  = userinfo.get("name", "")
         st.query_params.clear()
+        if st.session_state.get("_deeplink"):
+            _procesar_enlace(cfg)
         st.rerun()
     except Exception as e:
         st.error(f"Error en autenticación Google: {e}")
         st.query_params.clear()
+
+
+def _procesar_enlace(cfg: dict):
+    """Enlace de revisión: con sesión de Google, conecta la base de datos del enlace y abre el examen en Exámenes."""
+    ss = st.session_state
+    dl = ss.get("_deeplink")
+    if not dl:
+        return
+    if "google_token" not in ss:
+        st.info("Para abrir la revisión del examen, entra con tu cuenta de Google (la misma con la que tienes "
+                "acceso a la base de datos).")
+        st.link_button("Entrar con Google", url=_google_oauth_url(cfg), type="primary")
+        return
+    ss.pop("_deeplink", None)
+    if dl.get("db") and ss.get("_gsheets_id") != dl["db"]:
+        ok, msg = connect_db_from_gsheets(ss["google_token"], f"https://docs.google.com/spreadsheets/d/{dl['db']}")
+        if not ok:
+            st.error(f"No se ha podido abrir la base de datos del enlace: {msg}")
+            return
+    ss["_rev_abrir"] = dl.get("rev", "")
+    st.query_params.clear()
+    st.switch_page("pages/6_Examenes.py")
 
 
 # ── Google Sheets OAuth section (sidebar) ────────────────────────────────────
