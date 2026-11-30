@@ -295,6 +295,11 @@ def _home_bitacora():
     if h2.button("Ir al Generador", use_container_width=True, type="primary", key="btn_home_gen"):
         st.switch_page("pages/2_Generador.py")
     st.write("")
+    try:                                     # revisiones en las que participo
+        import revision as _RV
+        _RV.ui_pendientes("home", ir_a_examenes=True)
+    except Exception:
+        pass
 
     # ── Fila 1: seguir trabajando · últimos exámenes ─────────────────────────
     c1, c2 = st.columns([1.2, 1], gap="medium")

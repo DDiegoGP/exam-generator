@@ -471,8 +471,14 @@ def editor(q: dict, k: str, bloques: list, en_examen: bool = True, pts_en_editor
     figuras.boton([q.get("txt", ""), q.get("solucion_modelo", "")]
                   + [x.get("enunciado", "") + "\n" + x.get("solucion", "") for x in apts], k,
                   (ss.get("exam_cfg") or {}).get("preambulo_extra", ""))
-    t_en, t_ap, t_so, t_ru, t_cl, t_pv = st.tabs(["Enunciado", "Apartados", "Solución", "Rúbrica", "Clasificación",
-                                                  "Vista previa (LaTeX)"])
+    t_en, t_ap, t_so, t_ru, t_cl, t_pv, t_hi = st.tabs(["Enunciado", "Apartados", "Solución", "Rúbrica", "Clasificación",
+                                                        "Vista previa (LaTeX)", "Historial"])
+    with t_hi:
+        if q.get("banco_id"):
+            import historial as _HI
+            _HI.ui_pregunta(q["banco_id"], f"dev{k}")
+        else:
+            st.caption("Esta pregunta aún no está en el banco: el historial empieza cuando la guardes en él.")
     grupos = [("TEXTO", SN_TEXT_MD if md else SN_TEXT_TEX), ("MATEMÁTICAS", SN_MATH), ("FÍSICA MÉDICA", SN_PHYS)]
 
     # ── Enunciado (+ Datos) ───────────────────────────────────────────────────

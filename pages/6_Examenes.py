@@ -506,23 +506,7 @@ def _ficha(row):
 
 def _pendientes_revision():
     import revision as RV
-    pend = []
-    for r in RV.en_revision().to_dict("records"):
-        mt = RV.meta(r)
-        if RV.yo() and (RV.yo() in [x.lower() for x in mt.get("invitados") or []] or RV.yo() == mt.get("autor")):
-            pend.append((r, mt))
-    if not pend:
-        return
-    with st.container(border=True, key="rv_pend"):
-        st.markdown(f"<div class='exp-paso'>Exámenes en revisión · {len(pend)}</div>", unsafe_allow_html=True)
-        for r, mt in pend:
-            c1, c2 = st.columns([4, 1], vertical_alignment="center")
-            c1.markdown(f"<b>{r['Nombre']}</b><div class='devq-s'>Lo prepara {mt.get('autor_nombre', '')} · comentarios hasta el "
-                        f"{_fecha(mt.get('limite', ''))}{' · eres el autor' if RV.yo() == mt.get('autor') else ''}</div>",
-                        unsafe_allow_html=True)
-            if c2.button("Revisar", type="primary", key=f"rvp_{r['ID_Examen']}", use_container_width=True):
-                _ss["_rev_abrir"] = r["ID_Examen"]
-                st.rerun()
+    RV.ui_pendientes("ex")
 
 
 def _revisar(eid: str):

@@ -1232,7 +1232,7 @@ def _rv_aplicador(nombre: str):
                     return False
                 apts[i]["enunciado" if sobre.startswith("apartado_") else "solucion"] = nuevo
             else:
-                q[sobre] = nuevo
+                q[RV.DEV_CAMPO.get(sobre, sobre)] = nuevo
             ss.dev_questions = dev
             ss.setdefault("_cambios_bd", []).append(
                 {"txt": f"Desarrollo D{n}: editado su texto (propuesta de la revisión). Si quieres conservarlo en el "

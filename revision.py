@@ -355,6 +355,53 @@ def resumen_cierre(nombre: str) -> dict:
             "vb": [e for e, v in vb.items() if v == "si"], "vueltas": m.get("vuelta", 1)}
 
 
+def nuevos(ev: pd.DataFrame) -> int:
+    """Comentarios y respuestas de otros desde mi última actividad en esa revisión."""
+    if ev.empty:
+        return 0
+    mias = ev[ev["Autor"] == yo()]["Fecha"]
+    desde = mias.max() if not mias.empty else ""
+    otros = ev[(ev["Autor"] != yo()) & ev["Tipo"].isin(["comentario", "respuesta"])]
+    return int((otros["Fecha"] > desde).sum())
+
+
+def pendientes() -> list:
+    """[(fila, meta)] de los exámenes en revisión en los que participo (invitado o autor)."""
+    out = []
+    if not yo():
+        return out
+    for r in en_revision().to_dict("records"):
+        m = meta(r)
+        if yo() in [x.lower() for x in m.get("invitados") or []] or yo() == m.get("autor"):
+            out.append((r, m))
+    return out
+
+
+def ui_pendientes(k: str, ir_a_examenes: bool = False):
+    """Tarjeta «Exámenes en revisión» (Inicio y Exámenes) con los comentarios nuevos de cada uno."""
+    pend = pendientes()
+    if not pend:
+        return
+    import examen_estado as E
+    with st.container(border=True, key=f"rv_pend_{k}"):
+        st.markdown(f"<div class='exp-paso'>Exámenes en revisión · {len(pend)}</div>", unsafe_allow_html=True)
+        for r, m in pend:
+            try:
+                n = nuevos(eventos(r["ID_Examen"]))
+            except Exception:
+                n = 0
+            c1, c2 = st.columns([4, 1], vertical_alignment="center")
+            c1.markdown(f"<b>{r['Nombre']}</b>" + (f" <span class='tag tag-w'>{n} comentario{'s' if n != 1 else ''} nuevo{'s' if n != 1 else ''}</span>" if n else "")
+                        + f"<div class='devq-s'>Lo prepara {m.get('autor_nombre', '')} · comentarios hasta el "
+                        f"{E.fecha_es(m.get('limite', ''))}{' · eres el autor' if yo() == m.get('autor') else ''}</div>",
+                        unsafe_allow_html=True)
+            if c2.button("Revisar", type="primary", key=f"rvp_{k}_{r['ID_Examen']}", use_container_width=True):
+                st.session_state["_rev_abrir"] = r["ID_Examen"]
+                if ir_a_examenes:
+                    st.switch_page("pages/6_Examenes.py")
+                st.rerun()
+
+
 def marcar_visto(id_examen: str, pregunta: str):
     k = f"_rev_visto_{id_examen}"
     hechas = st.session_state.setdefault(k, None)
@@ -397,6 +444,9 @@ def _msg_html(m: dict, sub: bool, votos: dict) -> str:
             f"<div class='rv-t'>{str(m['Texto']).replace(chr(10), '<br>')}</div></div></div>")
 
 
+DEV_CAMPO = {"enunciado": "txt", "solucion": "solucion_modelo"}     # nombre del campo en las preguntas de desarrollo
+
+
 def valor_actual(datos: dict, sobre: str) -> str:
     """Texto actual de la parte de la pregunta sobre la que se propone el cambio."""
     if not datos:
@@ -407,7 +457,7 @@ def valor_actual(datos: dict, sobre: str) -> str:
             i = int(sobre.split("_")[1]); return str(apts[i].get("enunciado", "")) if i < len(apts) else ""
         if sobre.startswith("solucion_"):
             i = int(sobre.split("_")[1]); return str(apts[i].get("solucion", "")) if i < len(apts) else ""
-        return str(datos.get(sobre, "") or "")
+        return str(datos.get(DEV_CAMPO.get(sobre, sobre), "") or "")
     if sobre.startswith("opcion_"):
         ops = datos.get("opciones_list") or []
         j = "abcd".index(sobre[-1]); return str(ops[j]) if j < len(ops) else ""
