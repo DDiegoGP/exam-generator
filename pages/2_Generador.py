@@ -1279,6 +1279,43 @@ def _rv_cierre(nombre: str, row: dict):
         c2.link_button("Con otro programa de correo", RV.mailto(inv, f"Examen cerrado: {nombre}", cuerpo), use_container_width=True)
 
 
+def _rv_pdf(nombre: str, vuelta) -> bool:
+    """Compila el modelo A con soluciones (de los archivos preparados) y lo sube para los revisores."""
+    import revision as RV
+    ef = st.session_state.get("export_files") or {}
+    sty = (ef.get("_zip_all") or {}).get("estilo_examen_moderno_v2.sty", b"")
+    imgs = {k: v for k, v in (ef.get("_zip_all") or {}).items() if k.startswith("dev_img_")}
+    if ef.get("formulario_name") and ef.get("formulario_bytes"):
+        imgs[ef["formulario_name"]] = ef["formulario_bytes"]
+    partes = ["_TEST", "_DEV"] if not ef.get("latex_sol") else [""]
+    pdfs = []
+    try:
+        with st.spinner("Preparando el PDF para los revisores (modelo A con soluciones)…"):
+            for sfx in partes:
+                texs = ef.get(f"latex_sol{sfx}") or {}
+                if not texs:
+                    continue
+                letra = "A" if "A" in texs else sorted(texs)[0]
+                pdfs.append(lib.compilar_latex_online(tex_str=texs[letra], sty_bytes=sty, extra_files=imgs,
+                                                      nombre=f"{ef.get('nombre', 'examen')}{sfx}"))
+            if not pdfs:
+                return False
+            pdf = pdfs[0]
+            if len(pdfs) > 1:
+                import io
+                import pypdfium2 as pdfium
+                doc = pdfium.PdfDocument(pdfs[0])
+                for extra in pdfs[1:]:
+                    doc.import_pages(pdfium.PdfDocument(extra))
+                buf = io.BytesIO()
+                doc.save(buf)
+                pdf = buf.getvalue()
+            return RV.guardar_pdf(nombre, pdf, vuelta)
+    except Exception as e:
+        st.session_state.setdefault("_toasts_err", []).append(f"No se ha podido preparar el PDF para los revisores: {e}")
+        return False
+
+
 def _tab_revision():
     """Generador › Revisión: enviar el examen a los compañeros y seguir sus comentarios."""
     import revision as RV
@@ -1327,7 +1364,8 @@ def _tab_revision():
             correo = st.checkbox("Avisar por correo (se abrirá tu correo con el mensaje preparado; solo tienes que enviarlo)",
                                  value=True, key="rv_correo")
             if st.button("Enviar a revisión", type="primary", key="rv_enviar", disabled=not inv):
-                RV.enviar(nombre, E.contenido(), inv, lim.isoformat(), msg.strip(), vb)
+                _m = RV.enviar(nombre, E.contenido(), inv, lim.isoformat(), msg.strip(), vb)
+                _rv_pdf(nombre, _m.get("vuelta", 1))
                 ss["_rv_avisar"] = bool(correo)
                 notify("✅ Examen enviado a revisión.")
                 st.rerun()
@@ -1361,6 +1399,36 @@ def _tab_revision():
         b1.link_button("Avisar por Gmail", gm, type="primary", use_container_width=True)
         b2.link_button("Con otro programa de correo", mt, use_container_width=True)
         b3.code(link, language=None)
+        _pdf, _pf = RV.leer_pdf(nombre)
+        a1, a2, a3 = st.columns([1.2, 1.2, 2.6], vertical_alignment="center")
+        if _pdf and a1.button("Ver el PDF", key="rv_pdf_ver", use_container_width=True):
+            RV.dialogo_pdf(nombre)
+        if a2.button("Volver a generar el PDF" if _pdf else "Generar el PDF", key="rv_pdf_gen", use_container_width=True,
+                     help="Compila el modelo A con soluciones de los archivos preparados en «Ver y exportar» y lo "
+                          "sustituye para los revisores. Si has cambiado algo, prepara antes los archivos de nuevo."):
+            if _rv_pdf(nombre, meta.get("vuelta", 1)):
+                notify("✅ PDF actualizado para los revisores.")
+            st.rerun()
+        a3.caption(f"PDF para los revisores: modelo A con soluciones · {_pf}" if _pdf else
+                   "Los revisores aún no tienen el PDF del examen.")
+        with st.expander("Añadir compañeros a la revisión"):
+            _ya = set(meta.get("invitados") or [])
+            _comp = [(e, n) for e, n in RV.compartida_con() if e != RV.yo() and e not in _ya]
+            _sel = st.multiselect("Profesores con acceso a la base de datos", [e for e, _ in _comp],
+                                  format_func=lambda e: f"{dict(_comp).get(e, e)} · {e}", key="rv_add_sel") if _comp else []
+            _otros = st.text_input("Otros correos (separados por comas)", key="rv_add_otros")
+            _nuevos = list(_sel) + [x.strip() for x in _otros.replace(";", ",").split(",") if "@" in x]
+            if st.button("Añadir", type="primary", key="rv_add_btn", disabled=not _nuevos):
+                ss["_rv_nuevos"] = RV.anadir_invitados(nombre, _nuevos)
+                for _k in ("rv_add_sel", "rv_add_otros"):
+                    ss.pop(_k, None)
+                st.rerun()
+            if ss.get("_rv_nuevos"):
+                _nv = ss["_rv_nuevos"]
+                st.success(f"Añadido a la revisión: {', '.join(_nv)}. Este correo va solo a los nuevos:")
+                n1, n2 = st.columns(2)
+                n1.link_button("Avisar por Gmail", RV.gmail(_nv, _asu, cuerpo), type="primary", use_container_width=True)
+                n2.link_button("Con otro programa de correo", RV.mailto(_nv, _asu, cuerpo), use_container_width=True)
         hs = RV.hilos(ev)
         ab = sum(1 for h in hs if not h["cierre"])
         n_prop = sum(1 for h in hs if h["prop"] and not h["cierre"])
@@ -1421,8 +1489,9 @@ def _tab_revision():
         msg2 = c2.text_input("Mensaje", key="rv_msg2", placeholder="ej.: He incorporado vuestros comentarios. ¿Lo veis bien así?")
         corr2 = st.checkbox("Avisar por correo (con la lista de cambios)", value=True, key="rv_correo2")
         if st.button("Enviar " + ("segunda vuelta" if _vu == 1 else f"la vuelta {_vu + 1}"), type="primary", key="rv_vuelta"):
-            RV.enviar(nombre, c_now, meta.get("invitados") or [], lim2.isoformat(), msg2.strip(), meta.get("vb", "opcional"),
-                      cambios=cambios)
+            _m = RV.enviar(nombre, c_now, meta.get("invitados") or [], lim2.isoformat(), msg2.strip(), meta.get("vb", "opcional"),
+                           cambios=cambios)
+            _rv_pdf(nombre, _m.get("vuelta", _vu + 1))
             ss["_rv_avisar"] = bool(corr2)
             notify(f"✅ Enviada la vuelta {_vu + 1}.")
             st.rerun()

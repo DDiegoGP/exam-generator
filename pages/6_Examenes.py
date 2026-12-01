@@ -545,7 +545,9 @@ def _revisar(eid: str):
     con_vb = mt.get("vb", "no") != "no"
     mi_vb = RV.vb_estado(ev, vuelta).get(RV.yo()) if con_vb else None
     with st.container(border=True, key="rv_cab"):
-        h1, h2, h3 = st.columns([3.2, 0.9, 1], vertical_alignment="center")
+        h1, h2, h4, h3 = st.columns([3.2, 0.9, 0.9, 1], vertical_alignment="center")
+        if h4.button("Ver PDF", key="rv_pdf", use_container_width=True, help="El examen (modelo A) con las soluciones marcadas"):
+            RV.dialogo_pdf(eid)
         h1.markdown(f"<div class='dev-hd'>{row.get('Estado', '')}{f' · vuelta {vuelta}' if vuelta > 1 else ''} · comentarios hasta el {_fecha(mt.get('limite', ''))}</div>"
                     f"<b style='font-size:1.15rem'>{row['Nombre']}</b><div class='devq-s'>Lo prepara {mt.get('autor_nombre', '')}"
                     + (f" · «{mt.get('mensaje', '')}»" if mt.get("mensaje") else "") + "</div>", unsafe_allow_html=True)
@@ -611,36 +613,60 @@ def _revisar(eid: str):
             p = dict(_bank.get(key, {})); p["ID_Pregunta"] = key
             ops = p.get("opciones_list") or []
             corr = {"A": 0, "B": 1, "C": 2, "D": 3}.get(str(p.get("letra_correcta", "")).upper(), -1)
-            n2.markdown(f"<div class='pv-meta'><b>{k + 1}.</b><span class='id'>{key}</span><span>{nombre_bloque(str(p.get('bloque', '')))}"
+            n2.markdown(f"<div class='pv-meta'><span class='id'>{key}</span><span>{nombre_bloque(str(p.get('bloque', '')))}"
                         f" · T{str(p.get('Tema', '')).removesuffix('.0')}</span><span class='pv-chip {_dif_dk(p.get('dificultad', ''))}'>"
                         f"{p.get('dificultad', '')}</span></div>", unsafe_allow_html=True)
             _ult = HI.ultima(key, mt.get("inicio", ""))
-            if _ult:
-                st.markdown(f"<div class='rv-mod'>✎ {_ult}</div>", unsafe_allow_html=True)
-            st.markdown(f"<div class='cb-en' style='font-size:15px'>{p.get('enunciado', '(la pregunta ya no está en la base de datos)')}</div>"
-                        + "".join(f"<div class='cb-op{' ok' if j == corr else ''}'>{'abcd'[j]}) {o}{' ✓' if j == corr else ''}</div>"
-                                  for j, o in enumerate(ops[:4])), unsafe_allow_html=True)
-            sol = str(p.get("solucion", "") or "").strip()
-            if sol and sol not in ("nan", "None"):
-                with st.expander("Solución desarrollada"):
-                    st.markdown(sol)
+            with st.container(key="rv_hoja"):
+                if _ult:
+                    st.markdown(f"<div class='rv-mod'>✎ {_ult}</div>", unsafe_allow_html=True)
+                st.markdown(f"<span class='rv-num'>{k + 1}</span> <span class='rv-en'>"
+                            + _md(p.get("enunciado", "(la pregunta ya no está en la base de datos)")) + "</span>", unsafe_allow_html=True)
+                for j, o in enumerate(ops[:4]):
+                    with st.container(key=f"rvop_{'ok' if j == corr else 'no'}_{j}"):
+                        st.markdown(f"<span class='rv-L'>{'abcd'[j]}</span> {_md(o)}", unsafe_allow_html=True)
+                sol = str(p.get("solucion", "") or "").strip()
+                if sol and sol not in ("nan", "None"):
+                    with st.expander("Solución desarrollada"):
+                        st.markdown(_md(sol), unsafe_allow_html=True)
             opc = RV.sobre_test(p)
             datos = {**p, "_tipo": "T", "_excluir": test}
         elif t_ == "D":
             q = dev[k - 1]
-            n2.markdown(f"<div class='pv-meta'><b>D{k}.</b><span class='id'>{q.get('banco_id') or 'nueva'}</span>"
+            n2.markdown(f"<div class='pv-meta'><span class='id'>{q.get('banco_id') or 'nueva'}</span>"
                         f"<span>{DU.g(DU.puntos(q))} pt</span></div>", unsafe_allow_html=True)
-            st.markdown(DU.vista_html(q, True, k), unsafe_allow_html=True)
-            if q.get("criterios"):
-                st.markdown("<div class='dev-hd' style='margin-top:8px'>Rúbrica</div>" + "".join(
-                    f"<div class='rv-crit'><span>{x['desc']}</span><b>{DU.g(DU._f(x.get('pts'), 0))}</b>"
-                    f"<small>± {DU.g(DU._f(x.get('incremento'), 0))}</small></div>"
-                    for x in DU.criterios_export(q)), unsafe_allow_html=True)
+            _ult = HI.ultima(q.get("banco_id"), mt.get("inicio", "")) if q.get("banco_id") else ""
+            crit = DU.criterios_export(q) if q.get("criterios") else []
+            if crit:
+                cq, cr = st.columns([1.75, 1], gap="medium")
+            else:
+                cq, cr = st.container(), None
+            with cq.container(key="rv_hoja"):
+                if _ult:
+                    st.markdown(f"<div class='rv-mod'>✎ {_ult}</div>", unsafe_allow_html=True)
+                st.markdown(f"<span class='rv-num'>D{k}</span> {_md(q.get('txt', ''))} "
+                            f"<span class='rv-pt'>({DU.g(DU.puntos(q))} pt)</span>", unsafe_allow_html=True)
+                apts = q.get("subapartados") or []
+                for i, a in enumerate(apts):
+                    with st.container(key=f"rvapt_{i}"):
+                        st.markdown(f"<span class='rv-L'>{DU.etiqueta_apt(i, q.get('numeracion_apt', 'abc'))}</span> "
+                                    f"{_md(a.get('enunciado', ''))} <span class='rv-pt'>({DU.g(DU._f(a.get('puntos'), 0))} pt)</span>",
+                                    unsafe_allow_html=True)
+                        if str(a.get("solucion") or "").strip():
+                            with st.container(key=f"rvsol_{i}"):
+                                st.markdown("<span class='rv-solt'>Solución</span>\n\n" + _md(a["solucion"]), unsafe_allow_html=True)
+                if not apts and str(q.get("solucion_modelo") or "").strip():
+                    with st.container(key="rvsol_m"):
+                        st.markdown("<span class='rv-solt'>Solución</span>\n\n" + _md(q["solucion_modelo"]), unsafe_allow_html=True)
+            if cr is not None:
+                with cr.container(key="rv_rubrica"):
+                    st.markdown("<div class='dev-hd'>Rúbrica</div>", unsafe_allow_html=True)
+                    st.markdown("| Criterio | Puntos | ± |\n|---|---:|---:|\n" + "\n".join(
+                        f"| {_md(x['desc']).replace('|', '/').replace(chr(10), ' ')} | {DU.g(DU._f(x.get('pts'), 0))} "
+                        f"| {DU.g(DU._f(x.get('incremento'), 0))} |" for x in crit)
+                        + f"\n| **Total** | **{DU.g(sum(DU._f(x.get('pts'), 0) for x in crit))}** | |")
             opc = RV.sobre_dev(q)
             datos = {**q, "_tipo": "D"}
-            _ult = HI.ultima(q.get("banco_id"), mt.get("inicio", "")) if q.get("banco_id") else ""
-            if _ult:
-                st.markdown(f"<div class='rv-mod'>✎ {_ult}</div>", unsafe_allow_html=True)
         else:
             n2.markdown("<b>Examen en general</b><div class='devq-s'>Longitud, reparto de temas, dificultad, puntuación…</div>",
                         unsafe_allow_html=True)
@@ -650,6 +676,17 @@ def _revisar(eid: str):
             RV.marcar_visto(eid, key)
         st.markdown("<div class='dev-hd' style='margin-top:10px'>Conversaciones</div>", unsafe_allow_html=True)
         RV.ui_hilos(eid, key, opc, es_autor, f"v{pos}", datos=datos if row.get("Estado") == "En revisión" else None)
+
+
+def _md(texto) -> str:
+    """Texto de una pregunta para st.markdown: el LaTeX ($…$, $$…$$) se ve como fórmula y las figuras TikZ como imagen."""
+    import re as _re
+    import figuras
+    t = str(texto or "")
+    if figuras.tiene(t):
+        t = figuras.html(t, lambda x: _re.sub(r"(\x00F\d+\x00)", r"\n\n\1\n\n", x),
+                         (_ss.get("exam_cfg") or {}).get("preambulo_extra", ""))
+    return t
 
 
 def _dif_dk(d) -> str:

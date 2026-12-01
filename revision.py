@@ -522,12 +522,11 @@ def ui_hilos(id_examen: str, pregunta: str, opciones_sobre: dict, es_autor: bool
     ev = eventos(id_examen)
     hs = hilos(ev, pregunta)
     banco = None
-    for h in hs:
+    ver = _filtro_hilos(hs, opciones_sobre, k)
+    ult = max(ver, key=_ult_actividad)["id"] if ver else None
+    for h in ver:
         cerrado = h["cierre"] is not None
-        with st.container(border=True, key=f"rvh_{'c' if cerrado else 'a'}_{h['id']}"):
-            st.markdown(f"<div class='rv-sobre'><span><b>{'Propuesta' if h['prop'] else 'Sobre'}:</b> {opciones_sobre.get(h['sobre'], h['sobre'])}</span>"
-                        f"<span class='tag tag-{'f' if cerrado else 'w'}'>{('cerrada · ' + h['cierre']['Valor'].lower()) if cerrado else 'abierta'}</span></div>",
-                        unsafe_allow_html=True)
+        with st.expander(_etiqueta_hilo(h, opciones_sobre), expanded=h["id"] == ult):
             for i, m in enumerate(h["msgs"]):
                 st.markdown(_msg_html(m, i > 0, h["votos"]), unsafe_allow_html=True)
                 if i == 0 and h["prop"]:
@@ -585,7 +584,8 @@ def ui_hilos(id_examen: str, pregunta: str, opciones_sobre: dict, es_autor: bool
                             st.rerun()
     if nuevo:
         prop_ops = proponibles(datos, opciones_sobre)
-        with st.container(border=True, key=f"rv_nuevo_{k}"):
+        with st.expander("＋ Comentar" + (" o proponer un cambio" if prop_ops else ""), expanded=not hs), \
+                st.container(key=f"rv_nuevo_{k}"):
             modo = "Comentar"
             if prop_ops:
                 with st.container(key=f"seg_rvnm_{k}"):
@@ -641,6 +641,158 @@ def ui_hilos(id_examen: str, pregunta: str, opciones_sobre: dict, es_autor: bool
                         st.session_state.pop(x, None)
                     st.rerun()
     return len(hs)
+
+
+def _ult_actividad(h: dict) -> str:
+    f = [str(m.get("Fecha", "")) for m in h["msgs"]]
+    if h["cierre"] is not None:
+        f.append(str(h["cierre"].get("Fecha", "")))
+    return max(f) if f else ""
+
+
+def _etiqueta_hilo(h: dict, opciones_sobre: dict) -> str:
+    """Una línea por conversación: estado, sobre qué, quién la empezó, el principio del texto y las respuestas."""
+    import re as _re
+    m0 = h["msgs"][0] if h["msgs"] else {}
+    txt = _re.sub(r"[\\*_`$\[\]<>#|~]", "", str(m0.get("Texto", ""))).replace("\n", " ").strip()
+    txt = txt[:70] + ("…" if len(txt) > 70 else "")
+    if h["cierre"] is None:
+        est = ":orange[●]"
+    else:
+        est = ":green[✓]" if h["cierre"].get("Valor") == "Aplicado" else ":gray[✓]"
+    n = len(h["msgs"]) - 1
+    sobre = opciones_sobre.get(h["sobre"], h["sobre"])
+    return (f"{est} {'**Propuesta** · ' if h['prop'] else ''}{sobre} · **{m0.get('Nombre', '')}**"
+            + (f" · «{txt}»" if txt else "") + (f" · {n} respuesta{'s' if n != 1 else ''}" if n else "")
+            + (f" · :gray[{str(h['cierre'].get('Valor', '')).lower()}]" if h["cierre"] is not None else ""))
+
+
+def _filtro_hilos(hs: list, opciones_sobre: dict, k: str) -> list:
+    """Abiertas / Cerradas / Todas y, si hay varias, sobre qué. Devuelve las conversaciones que se ven."""
+    if not hs:
+        return []
+    ab = [h for h in hs if h["cierre"] is None]
+    ce = [h for h in hs if h["cierre"] is not None]
+    n = {"Abiertas": len(ab), "Cerradas": len(ce), "Todas": len(hs)}
+    c1, c2 = st.columns([2.2, 1.5], vertical_alignment="center")
+    fk = f"rv_fil_{k}"
+    if fk not in st.session_state:
+        st.session_state[fk] = "Abiertas" if ab else "Todas"
+    with c1.container(key=f"seg_rvf_{k}"):
+        fil = st.radio("Mostrar", ["Abiertas", "Cerradas", "Todas"], horizontal=True, key=fk,
+                       label_visibility="collapsed", format_func=lambda x: f"{x} · {n[x]}")
+    sobres = [x for x in opciones_sobre if any(h["sobre"] == x for h in hs)]
+    fs = "*"
+    if len(sobres) > 1:
+        fs = c2.selectbox("Sobre", ["*"] + sobres, key=f"rv_fs_{k}", label_visibility="collapsed",
+                          format_func=lambda x: "Sobre cualquier parte" if x == "*" else opciones_sobre.get(x, x))
+    ver = {"Abiertas": ab, "Cerradas": ce}.get(fil, hs)
+    if fs != "*":
+        ver = [h for h in ver if h["sobre"] == fs]
+    if not ver:
+        st.caption("No hay conversaciones con este filtro.")
+    return ver
+
+
+# ── PDF del examen para los revisores (pestaña oculta «Rev_PDF» del Google Sheet) ──
+PDF_SHEET = "Rev_PDF"
+_PDF_COLS = ["ID_Examen", "Vuelta", "Parte", "Datos", "Fecha"]
+_TROZO = 45000
+
+
+def guardar_pdf(id_examen: str, pdf: bytes, vuelta) -> bool:
+    """Guarda el PDF (en base64, a trozos) sustituyendo el anterior de ese examen."""
+    import base64
+    ws = _ws(crear=True, hoja=PDF_SHEET, cols=_PDF_COLS)
+    if not ws:
+        return False
+    col = ws.col_values(1)
+    for i in sorted((i + 1 for i, v in enumerate(col) if v == id_examen), reverse=True):
+        ws.delete_rows(i)
+    b = base64.b64encode(pdf).decode()
+    ahora = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    ws.append_rows([[id_examen, str(vuelta), str(j), b[o:o + _TROZO], ahora]
+                    for j, o in enumerate(range(0, len(b), _TROZO))], value_input_option="RAW")
+    st.session_state.pop(f"_rv_pdf_{id_examen}", None)
+    return True
+
+
+def leer_pdf(id_examen: str):
+    """(bytes, fecha) del PDF del examen, o (None, "") si no hay. Se guarda en la sesión."""
+    import base64
+    ss = st.session_state
+    ck = f"_rv_pdf_{id_examen}"
+    if ck in ss:
+        return ss[ck]
+    out = (None, "")
+    try:
+        ws = _ws(crear=False, hoja=PDF_SHEET, cols=_PDF_COLS)
+        if ws:
+            col = ws.col_values(1)
+            idx = [i + 1 for i, v in enumerate(col) if v == id_examen]
+            if idx:
+                filas = ws.get(f"A{min(idx)}:E{max(idx)}")
+                filas = sorted((f for f in filas if f and f[0] == id_examen), key=lambda f: int(f[2]))
+                out = (base64.b64decode("".join(f[3] for f in filas)), filas[-1][4] if len(filas[-1]) > 4 else "")
+    except Exception:
+        out = (None, "")
+    ss[ck] = out
+    return out
+
+
+def visor_pdf(pdf: bytes, alto: int = 760):
+    """PDF con PDF.js (funciona en Streamlit Cloud, sin depender del visor del navegador)."""
+    import base64
+    import streamlit.components.v1 as components
+    b64 = base64.b64encode(pdf).decode()
+    components.html(f"""<div id="c" style="background:#666;padding:8px;overflow-y:auto;height:{alto}px;box-sizing:border-box">
+<p id="l" style="color:#fff;text-align:center;margin-top:40px;font-family:sans-serif">Cargando PDF…</p></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>(function(){{pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+var s=atob("{b64}"),a=new Uint8Array(s.length);for(var i=0;i<s.length;i++)a[i]=s.charCodeAt(i);
+var c=document.getElementById('c'),l=document.getElementById('l');
+pdfjsLib.getDocument({{data:a}}).promise.then(function(pdf){{l.remove();var n=pdf.numPages;
+function r(k){{pdf.getPage(k).then(function(pg){{var w=c.clientWidth-16,d=window.devicePixelRatio||1,
+v=pg.getViewport({{scale:w/pg.getViewport({{scale:1}}).width*d}});
+var cv=document.createElement('canvas');cv.width=v.width;cv.height=v.height;cv.style.width=w+'px';cv.style.display='block';
+cv.style.margin='0 auto 8px';cv.style.background='#fff';cv.style.boxShadow='0 1px 4px rgba(0,0,0,.5)';c.appendChild(cv);
+pg.render({{canvasContext:cv.getContext('2d'),viewport:v}}).promise.then(function(){{if(k<n)r(k+1)}})}})}}r(1)}})
+.catch(function(e){{l.textContent='Error cargando el PDF: '+e.message;l.style.color='#f88'}})}})();</script>""",
+                      height=alto + 20)
+
+
+@st.dialog("PDF del examen", width="large")
+def dialogo_pdf(id_examen: str):
+    pdf, fecha = leer_pdf(id_examen)
+    if not pdf:
+        st.info("El autor todavía no ha subido el PDF de este examen.")
+        return
+    c1, c2 = st.columns([3, 1.2], vertical_alignment="center")
+    c1.caption("Modelo A con las soluciones marcadas" + (f" · generado el {fecha}" if fecha else ""))
+    c2.download_button("Descargar", pdf, file_name=f"{id_examen}_revision.pdf", mime="application/pdf",
+                       use_container_width=True, key="rv_pdf_dl")
+    visor_pdf(pdf)
+
+
+def anadir_invitados(nombre: str, nuevos: list) -> list:
+    """Añade profesores a una revisión en marcha. Devuelve los que de verdad son nuevos."""
+    from app_utils import guardar_hojas
+    r = fila_examen(nombre)
+    if not r:
+        return []
+    c = A._j(r.get("Contenido", ""), {})
+    m = c.get("revision") or {}
+    ya = [x.lower() for x in (m.get("invitados") or [])]
+    add = [x for x in dict.fromkeys(x.strip().lower() for x in nuevos) if "@" in x and x not in ya and x != m.get("autor")]
+    if not add:
+        return []
+    m["invitados"] = (m.get("invitados") or []) + add
+    c["revision"] = m
+    r["Contenido"] = json.dumps(c, ensure_ascii=False, default=str)
+    r["Actualizado"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    A.upsert_examen(st.session_state.excel_dfs, r)
+    guardar_hojas([A.SHEET_EXAMENES])
+    return add
 
 
 # ── «sobre qué» de cada pregunta ─────────────────────────────────────────────

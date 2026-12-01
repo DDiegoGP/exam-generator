@@ -487,7 +487,7 @@ def connect_db_from_gsheets(token: dict, spreadsheet_url: str) -> tuple:
         dfs = {}
         existing_sheet_names = set()
         for ws in sh.worksheets():
-            if ws.title in ("Rev_Comentarios", "Hist_Preguntas"):   # se leen bajo demanda
+            if ws.title in ("Rev_Comentarios", "Hist_Preguntas", "Rev_PDF"):   # se leen bajo demanda
                 existing_sheet_names.add(ws.title)
                 continue
             try:
