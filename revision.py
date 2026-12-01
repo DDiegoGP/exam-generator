@@ -408,6 +408,31 @@ def ui_pendientes(k: str, ir_a_examenes: bool = False):
                 st.rerun()
 
 
+def ui_barra(col, pend: list):
+    """Aviso en la barra superior (todas las páginas): exámenes en revisión en los que participo, con lo nuevo."""
+    import examen_estado as E
+    nn = {}
+    for r, _ in pend:
+        try:
+            nn[r["ID_Examen"]] = nuevos(eventos(r["ID_Examen"]))
+        except Exception:
+            nn[r["ID_Examen"]] = 0
+    tot = sum(nn.values())
+    lab = f"💬 En revisión · {len(pend)}" if not tot else f":orange[●] {tot} nuevo{'s' if tot != 1 else ''} · revisión"
+    with col.popover(lab, use_container_width=True):
+        st.markdown("<div class='dbp-lbl'>Exámenes en revisión</div>", unsafe_allow_html=True)
+        for r, m in pend:
+            n = nn.get(r["ID_Examen"], 0)
+            autor = yo() == m.get("autor")
+            st.markdown(f"<b>{r['Nombre']}</b>" + (f" <span class='tag tag-w'>{n} nuevo{'s' if n != 1 else ''}</span>" if n else "")
+                        + f"<div class='devq-s'>{'Eres el autor' if autor else 'Lo prepara ' + str(m.get('autor_nombre', ''))}"
+                        f" · hasta el {E.fecha_es(m.get('limite', ''))}</div>", unsafe_allow_html=True)
+            if st.button("Abrir la revisión", key=f"tbrv_{r['ID_Examen']}", type="primary" if n else "secondary",
+                         use_container_width=True):
+                st.session_state["_rev_abrir"] = r["ID_Examen"]
+                st.switch_page("pages/6_Examenes.py")
+
+
 def marcar_visto(id_examen: str, pregunta: str):
     k = f"_rev_visto_{id_examen}"
     hechas = st.session_state.setdefault(k, None)
@@ -772,6 +797,20 @@ def dialogo_pdf(id_examen: str):
     c2.download_button("Descargar", pdf, file_name=f"{id_examen}_revision.pdf", mime="application/pdf",
                        use_container_width=True, key="rv_pdf_dl")
     visor_pdf(pdf)
+
+
+def actualizar_meta(nombre: str, **cambios):
+    """Cambia datos de una revisión en marcha (p. ej. el plazo) sin enviar otra vuelta."""
+    from app_utils import guardar_hojas
+    r = fila_examen(nombre)
+    if not r:
+        return
+    c = A._j(r.get("Contenido", ""), {})
+    c["revision"] = {**(c.get("revision") or {}), **cambios}
+    r["Contenido"] = json.dumps(c, ensure_ascii=False, default=str)
+    r["Actualizado"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    A.upsert_examen(st.session_state.excel_dfs, r)
+    guardar_hojas([A.SHEET_EXAMENES])
 
 
 def anadir_invitados(nombre: str, nuevos: list) -> list:

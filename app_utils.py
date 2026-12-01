@@ -698,8 +698,8 @@ def _google_oauth_url(cfg: dict) -> str:
         "access_type":   "offline",
         "prompt":        "select_account consent",   # consent: Google da siempre el permiso renovable (sesión recordada)
     }
-    if st.session_state.get("_deeplink"):          # al volver de Google se abre la revisión del enlace
-        params["state"] = json.dumps(st.session_state["_deeplink"])
+    # al volver de Google (sesión nueva) se recuerda el enlace de revisión y la casilla «Recordar 30 días»
+    params["state"] = json.dumps({"dl": st.session_state.get("_deeplink"), "r": bool(st.session_state.get("_ses_30"))})
     return "https://accounts.google.com/o/oauth2/auth?" + urllib.parse.urlencode(params)
 
 
@@ -754,7 +754,13 @@ def handle_oauth_callback():
             return
         if params.get("state"):
             try:
-                st.session_state["_deeplink"] = json.loads(params["state"])
+                _stt = json.loads(params["state"])
+                if isinstance(_stt, dict) and ("dl" in _stt or "r" in _stt):
+                    if _stt.get("dl"):
+                        st.session_state["_deeplink"] = _stt["dl"]
+                    st.session_state["_ses_30"] = bool(_stt.get("r"))
+                elif _stt:
+                    st.session_state["_deeplink"] = _stt
             except ValueError:
                 pass
         # Evitar doble intercambio si ya estamos autenticados
@@ -978,6 +984,9 @@ def _render_db_panel_bitacora(p: str = ""):
     if con_google and not token:
         st.markdown("<div class='dbp-t'>Entra con tu cuenta de Google para abrir tus hojas de cálculo.</div>",
                     unsafe_allow_html=True)
+        _r30 = st.checkbox("Recordar 30 días en este navegador", value=bool(ss.get("_ses_30")), key=p + "ses_30_pre",
+                           help="Sin marcar, la sesión dura hasta cerrar el navegador. Márcalo solo en tu ordenador.")
+        ss["_ses_30"] = _r30
         st.link_button("Entrar con Google", url=_google_oauth_url(cfg), type="primary", use_container_width=True)
     elif con_google:
         import sesion as SES

@@ -56,9 +56,10 @@ def borrar():
 
 
 def render_cookie():
-    """Escribe/borra la cookie en el navegador (iframe invisible). Llamar una vez por ejecución de página."""
+    """Escribe/borra la cookie en el navegador (iframe invisible). Se pinta en CADA ejecución (mismo contenido → el
+    navegador no lo repite), para que no se pierda si otra recarga llega antes de que el navegador lo monte."""
     ss = st.session_state
-    pend = ss.pop("_ck_pend", None)
+    pend = ss.get("_ck_pend")
     if not pend:
         return
     accion, valor, dura = pend

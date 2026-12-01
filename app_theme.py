@@ -627,6 +627,20 @@ hr { border-color: var(--border) !important; }
   box-shadow: 0 1px 2px rgba(16,24,40,.06), 0 8px 24px -12px rgba(16,24,40,.18); gap: 8px !important; }
 .st-key-rv_hoja [data-testid="stMarkdownContainer"] p, .st-key-rv_hoja [data-testid="stMarkdownContainer"] li { font-size: 16.5px; line-height: 1.6; color: var(--text); }
 .rv-en { font-weight: 600; }
+.rv-p2 { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; border-bottom: 1px solid var(--border); }
+.rv-p2:last-child { border-bottom: 0; } .rv-p2 .tx { flex: 1; min-width: 0; font-size: 14px; }
+.rv-p2 small { font-size: 12px; color: var(--muted); }
+.rv-bar { height: 6px; border-radius: 3px; background: var(--track); margin: 5px 0 3px; overflow: hidden; }
+.rv-bar span { display: block; height: 100%; background: var(--primary); border-radius: 3px; }
+.rv-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: stretch; }
+.rv-meta .c { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+  padding: 3px 10px; font-size: 13.5px; font-weight: 600; color: var(--text); line-height: 1.3; }
+.rv-meta .c small { font-size: 10.5px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+.rv-meta .c.dif-f { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+.rv-meta .c.dif-m { background: var(--primary-soft); color: var(--primary); border-color: transparent; }
+.rv-meta .c.dif-d { background: var(--err-bg); color: var(--err); border-color: transparent; }
+.rv-meta .id { align-self: center; font-family: var(--mono); font-size: 12px; color: var(--muted); margin-left: 4px; }
+[class*="st-key-rvd_"] .pv-ph { display: block; }
 .rv-num { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 30px; padding: 0 6px; margin-right: 8px;
   border-radius: 8px; background: var(--chip); color: var(--chip-ink); font-size: 14px; font-weight: 700; vertical-align: 2px; }
 .rv-pt { color: var(--muted); font-weight: 400; font-size: .9em; }
@@ -1153,7 +1167,16 @@ def render_topbar(page: str = "", estilo: str = ""):
         if str(asig) in ("nan", "None"):
             asig = ""
         title = "Generador de Exámenes" + (f" · {asig}" if asig else "")
-        _c_brand, _c_q, _c_db = st.columns([5, 1.1, 1.3], vertical_alignment="center")
+        try:
+            import revision as _RV
+            _pend = _RV.pendientes() if st.session_state.get("db_connected") else []
+        except Exception:
+            _pend = []
+        if _pend:
+            _c_brand, _c_rv, _c_q, _c_db = st.columns([4.2, 1.5, 1.1, 1.3], vertical_alignment="center")
+            _RV.ui_barra(_c_rv, _pend)
+        else:
+            _c_brand, _c_q, _c_db = st.columns([5, 1.1, 1.3], vertical_alignment="center")
         _c_brand.markdown(
             f'<div class="tb-brand"><div class="tb-logo">{_LOGO_SVG}</div><div>'
             f'<div class="tb-title">{title}</div>'

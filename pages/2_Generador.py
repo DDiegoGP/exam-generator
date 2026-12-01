@@ -1280,26 +1280,32 @@ def _rv_cierre(nombre: str, row: dict):
 
 
 def _rv_pdf(nombre: str, vuelta) -> bool:
-    """Compila el modelo A con soluciones (de los archivos preparados) y lo sube para los revisores."""
+    """Sube para los revisores el modelo A con soluciones. Usa el PDF ya compilado si lo hay (Ver y exportar ›
+    Compilar PDF); si no, lo compila de los archivos preparados. El resultado queda en ss["_rv_pdf_msg"]."""
     import revision as RV
-    ef = st.session_state.get("export_files") or {}
-    sty = (ef.get("_zip_all") or {}).get("estilo_examen_moderno_v2.sty", b"")
-    imgs = {k: v for k, v in (ef.get("_zip_all") or {}).items() if k.startswith("dev_img_")}
+    ss = st.session_state
+    ef = ss.get("export_files") or {}
+    zall = ef.get("_zip_all") or {}
+    partes = [""] if ef.get("latex_sol") else [x for x in ("_TEST", "_DEV") if ef.get(f"latex_sol{x}")]
+    if not partes:
+        ss["_rv_pdf_msg"] = ("err", "Para generar el PDF hay que preparar antes los archivos del examen en "
+                                    "«Ver y exportar» (① Preparar archivos). Los archivos preparados solo duran mientras "
+                                    "tienes la app abierta; el PDF, en cambio, se queda guardado en la base de datos.")
+        return False
+    sty = zall.get("estilo_examen_moderno_v2.sty", b"")
+    imgs = {k: v for k, v in zall.items() if k.startswith("dev_img_")}
     if ef.get("formulario_name") and ef.get("formulario_bytes"):
         imgs[ef["formulario_name"]] = ef["formulario_bytes"]
-    partes = ["_TEST", "_DEV"] if not ef.get("latex_sol") else [""]
     pdfs = []
     try:
         with st.spinner("Preparando el PDF para los revisores (modelo A con soluciones)…"):
             for sfx in partes:
-                texs = ef.get(f"latex_sol{sfx}") or {}
-                if not texs:
-                    continue
+                texs = ef[f"latex_sol{sfx}"]
                 letra = "A" if "A" in texs else sorted(texs)[0]
-                pdfs.append(lib.compilar_latex_online(tex_str=texs[letra], sty_bytes=sty, extra_files=imgs,
-                                                      nombre=f"{ef.get('nombre', 'examen')}{sfx}"))
-            if not pdfs:
-                return False
+                base = f"{ef.get('nombre', 'examen')}{sfx}"
+                pdf = zall.get(f"{base}_MOD{letra}_SOL.pdf") or lib.compilar_latex_online(
+                    tex_str=texs[letra], sty_bytes=sty, extra_files=imgs, nombre=base)
+                pdfs.append(pdf)
             pdf = pdfs[0]
             if len(pdfs) > 1:
                 import io
@@ -1310,10 +1316,33 @@ def _rv_pdf(nombre: str, vuelta) -> bool:
                 buf = io.BytesIO()
                 doc.save(buf)
                 pdf = buf.getvalue()
-            return RV.guardar_pdf(nombre, pdf, vuelta)
+            if not RV.guardar_pdf(nombre, pdf, vuelta):
+                ss["_rv_pdf_msg"] = ("err", "No se ha podido guardar el PDF: la revisión necesita la base de datos en Google Sheets.")
+                return False
     except Exception as e:
-        st.session_state.setdefault("_toasts_err", []).append(f"No se ha podido preparar el PDF para los revisores: {e}")
+        ss["_rv_pdf_msg"] = ("err", f"No se ha podido preparar el PDF para los revisores: {e}")
         return False
+    ss["_rv_pdf_msg"] = ("ok", "PDF guardado en la base de datos: ya lo pueden ver los revisores.")
+    return True
+
+
+def _rv_pdf_auto(forzar: bool = False):
+    """Examen en revisión: al preparar los archivos (si los revisores aún no tienen PDF) o al compilar los PDF
+    (siempre), se sube solo el modelo A con soluciones."""
+    import revision as RV
+    ss = st.session_state
+    nombre = (ss.get("exam_cfg") or {}).get("file", "")
+    if not nombre or not ss.get("_gsheets_id"):
+        return
+    try:
+        row = RV.fila_examen(nombre)
+        if not row or row.get("Estado") != "En revisión":
+            return
+        if not forzar and RV.leer_pdf(nombre)[0]:
+            return
+        _rv_pdf(nombre, RV.meta(row).get("vuelta", 1))
+    except Exception:
+        pass
 
 
 def _tab_revision():
@@ -1377,44 +1406,112 @@ def _tab_revision():
     n_total = len(c.get("test") or []) + len(c.get("dev") or [])
     lim = E.fecha_es(meta.get("limite", ""))
     link = RV.enlace(nombre)
+    hs = RV.hilos(ev)
+    ab = sum(1 for h in hs if not h["cierre"])
+    n_prop = sum(1 for h in hs if h["prop"] and not h["cierre"])
+    vis = RV.vistas(ev)
+    con_vb = meta.get("vb", "no") != "no"
+    vbs = RV.vb_estado(ev, meta.get("vuelta", 1))
+    _inv = meta.get("invitados") or []
+    _vu = int(meta.get("vuelta", 1) or 1)
+    try:
+        _dias = (datetime.date.fromisoformat(str(meta.get("limite", ""))[:10]) - datetime.date.today()).days
+    except ValueError:
+        _dias = None
+    _plazo = ("" if _dias is None else (f"quedan {_dias} días" if _dias > 1 else "termina mañana" if _dias == 1
+                                        else "termina hoy" if _dias == 0 else f"terminó hace {-_dias} días"))
+    _asu = f"Revisión del examen {nombre}" + (f" (vuelta {_vu})" if _vu > 1 else "")
+    cuerpo = ((meta.get("mensaje", "") + "\n\n") if meta.get("mensaje") else "") + \
+        ("Cambios desde la vuelta anterior:\n" + "".join(f"- {x['txt']}\n" for x in meta.get("cambios") or []) + "\n"
+         if _vu > 1 and meta.get("cambios") else "") + \
+        f"Comentarios hasta el {lim}.\n\nEnlace a la revisión en la app:\n{link}\n"
+
+    # ── Estado ──
     with st.container(border=True, key="rv_panel"):
-        h1, h2 = st.columns([3, 1.3], vertical_alignment="center")
-        h1.markdown(f"<div class='dev-hd'>En revisión · vuelta {meta.get('vuelta', 1)} · comentarios hasta el {lim}</div>"
+        h1, h2, h3 = st.columns([3, 1.5, 1], vertical_alignment="center")
+        h1.markdown(f"<div class='dev-hd'>En revisión · vuelta {_vu} · comentarios hasta el {lim}"
+                    f"{' · <b>' + _plazo + '</b>' if _plazo else ''}</div>"
                     f"<b style='font-size:1.1rem'>{nombre}</b><div class='devq-s'>Enviado el {meta.get('enviado', '')} por "
                     f"{meta.get('autor_nombre', '')}</div>", unsafe_allow_html=True)
-        if h2.button("Actualizar", key="rv_refresh", use_container_width=True):
+        if h2.button("Abrir pregunta a pregunta", type="primary", key="rv_abrir_aut", use_container_width=True,
+                     help="La misma pantalla que ven los revisores: cada pregunta con sus conversaciones, para responder, "
+                          "aplicar y cerrar."):
+            ss["_rev_abrir"] = nombre
+            st.switch_page("pages/6_Examenes.py")
+        if h3.button("Actualizar", key="rv_refresh", use_container_width=True):
             RV.leer(forzar=True)
             st.rerun()
-        _vu = int(meta.get("vuelta", 1) or 1)
-        cuerpo = ((meta.get("mensaje", "") + "\n\n") if meta.get("mensaje") else "") + \
-            ("Cambios desde la vuelta anterior:\n" + "".join(f"- {x['txt']}\n" for x in meta.get("cambios") or []) + "\n"
-             if _vu > 1 and meta.get("cambios") else "") + \
-            f"Comentarios hasta el {lim}.\n\nEnlace a la revisión en la app:\n{link}\n"
-        _asu = f"Revisión del examen {nombre}" + (f" (vuelta {_vu})" if _vu > 1 else "")
-        mt = RV.mailto(meta.get("invitados") or [], _asu, cuerpo)
-        gm = RV.gmail(meta.get("invitados") or [], _asu, cuerpo)
         if ss.pop("_rv_avisar", False):
-            st.success("Examen enviado. Avisa a tus compañeros con el correo ya preparado:")
-        b1, b2, b3 = st.columns([1.2, 1.2, 2.6], vertical_alignment="center")
-        b1.link_button("Avisar por Gmail", gm, type="primary", use_container_width=True)
-        b2.link_button("Con otro programa de correo", mt, use_container_width=True)
-        b3.code(link, language=None)
+            st.success("Examen enviado. Avisa a tus compañeros con el correo ya preparado (en «Acciones»).")
+        st.markdown(f"<div class='rv-kpis'><div><b>{n_prop}</b><span>propuestas por resolver</span></div>"
+                    f"<div><b>{ab}</b><span>conversaciones abiertas</span></div>"
+                    f"<div><b>{len(hs) - ab}</b><span>cerradas</span></div>"
+                    + (f"<div><b>{sum(1 for e in _inv if vbs.get(e) == 'si')} de {len(_inv)}</b><span>visto bueno</span></div>" if con_vb else "")
+                    + "</div>", unsafe_allow_html=True)
+
+    cp, ca = st.columns([1.5, 1], gap="medium")
+    # ── Compañeros ──
+    with cp.container(border=True, key="rv_comp"):
+        st.markdown("<div class='exp-paso'>Compañeros</div>", unsafe_allow_html=True)
+        _ncom = {}
+        if not ev.empty:
+            for a_ in ev[ev["Tipo"].isin(["comentario", "respuesta"])]["Autor"]:
+                _ncom[a_] = _ncom.get(a_, 0) + 1
+        _vbt = {"si": "<span class='rv-vb si'>✓ visto bueno</span>",
+                "antes": "<span class='rv-vb antes'>visto bueno pendiente de revisar los cambios</span>"}
+        for e in _inv:
+            v = min(vis.get(e, 0), n_total)
+            pc = round(100 * v / n_total) if n_total else 0
+            st.markdown(f"<div class='rv-p2'><span class='rv-av' style='background:{RV.color(e)}'>{RV.iniciales(e.split('@')[0].replace('.', ' '))}</span>"
+                        f"<div class='tx'><div><b>{e}</b>{_vbt.get(vbs.get(e), '') if con_vb else ''}</div>"
+                        f"<div class='rv-bar'><span style='width:{pc}%'></span></div>"
+                        f"<small>ha visto {v} de {n_total} · {_ncom.get(e, 0)} comentario{'s' if _ncom.get(e, 0) != 1 else ''}</small></div></div>",
+                        unsafe_allow_html=True)
+        _pend_p = [e for e in _inv if vis.get(e, 0) < n_total]
+    # ── Acciones ──
+    with ca.container(border=True, key="rv_acc"):
+        st.markdown("<div class='exp-paso'>Acciones</div>", unsafe_allow_html=True)
+        b1, b2 = st.columns(2)
+        b1.link_button("Avisar por Gmail", RV.gmail(_inv, _asu, cuerpo), type="primary", use_container_width=True)
+        b2.link_button("Otro programa", RV.mailto(_inv, _asu, cuerpo), use_container_width=True,
+                       help="Abre el correo con tu programa de correo (Outlook, Thunderbird…)")
+        if _pend_p:
+            _rec = (f"Recordatorio: la revisión del examen «{nombre}» termina el {lim}."
+                    f"{' (' + _plazo + ')' if _plazo else ''}\n\nEnlace a la revisión en la app:\n{link}\n")
+            st.link_button(f"Recordatorio a quien no ha terminado · {len(_pend_p)}",
+                           RV.gmail(_pend_p, f"Recordatorio: {_asu}", _rec), use_container_width=True,
+                           help="Gmail solo para: " + ", ".join(_pend_p))
+        st.code(link, language=None)
+        st.caption("Enlace a la revisión: el botón de la derecha del recuadro lo copia.")
         _pdf, _pf = RV.leer_pdf(nombre)
-        a1, a2, a3 = st.columns([1.2, 1.2, 2.6], vertical_alignment="center")
-        if _pdf and a1.button("Ver el PDF", key="rv_pdf_ver", use_container_width=True):
+        d1, d2 = st.columns(2)
+        if _pdf and d1.button("Ver el PDF", key="rv_pdf_ver", use_container_width=True):
             RV.dialogo_pdf(nombre)
-        if a2.button("Volver a generar el PDF" if _pdf else "Generar el PDF", key="rv_pdf_gen", use_container_width=True,
-                     help="Compila el modelo A con soluciones de los archivos preparados en «Ver y exportar» y lo "
-                          "sustituye para los revisores. Si has cambiado algo, prepara antes los archivos de nuevo."):
-            if _rv_pdf(nombre, meta.get("vuelta", 1)):
-                notify("✅ PDF actualizado para los revisores.")
+        if d2.button("Volver a generar el PDF" if _pdf else "Generar el PDF", key="rv_pdf_gen", use_container_width=True,
+                     help="Modelo A con soluciones. Se genera solo al preparar los archivos en «Ver y exportar»."):
+            _rv_pdf(nombre, meta.get("vuelta", 1))
             st.rerun()
-        a3.caption(f"PDF para los revisores: modelo A con soluciones · {_pf}" if _pdf else
-                   "Los revisores aún no tienen el PDF del examen.")
-        with st.expander("Añadir compañeros a la revisión"):
-            _ya = set(meta.get("invitados") or [])
+        st.caption(f"PDF para los revisores: modelo A con soluciones · {_pf}" if _pdf else
+                   "Los revisores aún no tienen el PDF. Se sube solo al preparar los archivos en «Ver y exportar».")
+        _pm = ss.pop("_rv_pdf_msg", None)
+        if _pm:
+            (st.success if _pm[0] == "ok" else st.error)(_pm[1])
+        e1, e2 = st.columns(2)
+        with e1.popover("Ampliar plazo", use_container_width=True):
+            try:
+                _l0 = datetime.date.fromisoformat(str(meta.get("limite", ""))[:10])
+            except ValueError:
+                _l0 = datetime.date.today()
+            _nl = st.date_input("Comentarios hasta", max(_l0, datetime.date.today()) + datetime.timedelta(days=3),
+                                format="DD/MM/YYYY", key="rv_nuevo_lim")
+            if st.button("Guardar", type="primary", key="rv_lim_ok"):
+                RV.actualizar_meta(nombre, limite=_nl.isoformat())
+                notify(f"Plazo ampliado hasta el {E.fecha_es(_nl.isoformat())}.")
+                st.rerun()
+        with e2.popover("Añadir compañeros", use_container_width=True):
+            _ya = set(_inv)
             _comp = [(e, n) for e, n in RV.compartida_con() if e != RV.yo() and e not in _ya]
-            _sel = st.multiselect("Profesores con acceso a la base de datos", [e for e, _ in _comp],
+            _sel = st.multiselect("Con acceso a la base de datos", [e for e, _ in _comp],
                                   format_func=lambda e: f"{dict(_comp).get(e, e)} · {e}", key="rv_add_sel") if _comp else []
             _otros = st.text_input("Otros correos (separados por comas)", key="rv_add_otros")
             _nuevos = list(_sel) + [x.strip() for x in _otros.replace(";", ",").split(",") if "@" in x]
@@ -1423,27 +1520,12 @@ def _tab_revision():
                 for _k in ("rv_add_sel", "rv_add_otros"):
                     ss.pop(_k, None)
                 st.rerun()
-            if ss.get("_rv_nuevos"):
-                _nv = ss["_rv_nuevos"]
-                st.success(f"Añadido a la revisión: {', '.join(_nv)}. Este correo va solo a los nuevos:")
-                n1, n2 = st.columns(2)
-                n1.link_button("Avisar por Gmail", RV.gmail(_nv, _asu, cuerpo), type="primary", use_container_width=True)
-                n2.link_button("Con otro programa de correo", RV.mailto(_nv, _asu, cuerpo), use_container_width=True)
-        hs = RV.hilos(ev)
-        ab = sum(1 for h in hs if not h["cierre"])
-        n_prop = sum(1 for h in hs if h["prop"] and not h["cierre"])
-        vis = RV.vistas(ev)
-        con_vb = meta.get("vb", "no") != "no"
-        vbs = RV.vb_estado(ev, meta.get("vuelta", 1))
-        _inv = meta.get("invitados") or []
-        st.markdown(f"<div class='rv-kpis'><div><b>{ab}</b><span>abiertas</span></div><div><b>{n_prop}</b><span>propuestas</span></div>"
-                    f"<div><b>{len(hs) - ab}</b><span>cerradas</span></div>"
-                    + (f"<div><b>{sum(1 for e in _inv if vbs.get(e) == 'si')} de {len(_inv)}</b><span>visto bueno</span></div>" if con_vb else "")
-                    + "</div>", unsafe_allow_html=True)
-        _vbt = {"si": "<span class='rv-vb si'>✓ visto bueno</span>", "antes": "<span class='rv-vb antes'>visto bueno pendiente de revisar los cambios</span>"}
-        st.markdown("".join(f"<div class='rv-p'><span class='rv-av' style='background:{RV.color(e)}'>{RV.iniciales(e.split('@')[0].replace('.', ' '))}</span>"
-                            f"<span>{e}</span>{_vbt.get(vbs.get(e), '') if con_vb else ''}<small>ha visto {vis.get(e, 0)} de {n_total}</small></div>"
-                            for e in _inv), unsafe_allow_html=True)
+        if ss.get("_rv_nuevos"):
+            _nv = ss["_rv_nuevos"]
+            st.success(f"Añadido a la revisión: {', '.join(_nv)}. Este correo va solo a los nuevos:")
+            n1, n2 = st.columns(2)
+            n1.link_button("Avisar por Gmail", RV.gmail(_nv, _asu, cuerpo), type="primary", use_container_width=True)
+            n2.link_button("Otro programa", RV.mailto(_nv, _asu, cuerpo), use_container_width=True)
 
     st.markdown("<div class='sec-title' style='margin-top:12px'>Conversaciones</div>", unsafe_allow_html=True)
     if not hs:
@@ -1455,7 +1537,9 @@ def _tab_revision():
     for h in hs:
         grupos.setdefault(h["pregunta"], []).append(h)
     orden_t = {pid: k for k, pid in enumerate(c.get("test") or [])}
-    for clave, lista in sorted(grupos.items(), key=lambda kv: (kv[0] != RV.GENERAL, orden_t.get(kv[0], 999), kv[0])):
+    def _urg(lista):    # primero las propuestas por resolver, luego lo abierto y al final lo cerrado
+        return 0 if any(h["prop"] and not h["cierre"] for h in lista) else (1 if any(not h["cierre"] for h in lista) else 2)
+    for clave, lista in sorted(grupos.items(), key=lambda kv: (_urg(kv[1]), kv[0] != RV.GENERAL, orden_t.get(kv[0], 999), kv[0])):
         a = sum(1 for h in lista if not h["cierre"])
         datos = None
         if clave == RV.GENERAL:
@@ -1468,7 +1552,10 @@ def _tab_revision():
             q = next((_DU.normalizar(x) for n, x in enumerate(dev, 1) if RV.clave_dev(x, n) == clave), None)
             tit, opc = f"Desarrollo · {clave}", (RV.sobre_dev(q) if q else {"pregunta": "la pregunta"})
             datos = {**q, "_tipo": "D"} if q else None
-        with st.expander(f"{tit} — {a} abiertas de {len(lista)}", expanded=a > 0):
+        _np = sum(1 for h in lista if h["prop"] and not h["cierre"])
+        with st.expander(f"{':orange[●] ' if a else ':gray[✓] '}{tit} — " + (f"{_np} propuesta{'s' if _np != 1 else ''} · " if _np else "")
+                         + (f"{a} abierta{'s' if a != 1 else ''} de {len(lista)}" if a else f"{len(lista)} cerrada{'s' if len(lista) != 1 else ''}"),
+                         expanded=False):
             RV.ui_hilos(nombre, clave, opc, True, f"r_{clave}", nuevo=False, datos=datos, aplicar=_rv_aplicador(nombre))
     st.divider()
     _vu = int(meta.get("vuelta", 1) or 1)
@@ -4184,6 +4271,7 @@ def _ejecutar_export(previa: bool = False):
         if _ef_ant.get("_definitivo") and _misma_clave:     # solo cambió el aspecto: sigue siendo el definitivo
             ef["_definitivo"], ef["_n_usadas"] = _ef_ant["_definitivo"], _ef_ant.get("_n_usadas", 0)
         st.session_state["export_files"] = ef
+        _rv_pdf_auto()
         return
     ef["_definitivo"] = datetime.datetime.now().strftime("%d-%m-%Y %H:%M")
     ef["_n_usadas"] = len(pool)
@@ -4233,6 +4321,7 @@ def _ejecutar_export(previa: bool = False):
     })
     st.session_state.cache_examen   = pool
     st.session_state["export_files"] = ef
+    _rv_pdf_auto()
 
     # Registro del examen para el análisis de ítems (claves, posiciones y orden de opciones por
     # modelo; ningún dato de alumnos). Mismo nombre de archivo → se actualiza el registro.
@@ -4870,6 +4959,8 @@ def _compilar_todos(ef):
             errores.append(f"{pdf_name}: {e}")
     prog.progress(1.0, text="Hecho")
     ef["zip_bytes"] = lib.generar_zip_bytes(ef["_zip_all"])
+    if not errores:
+        _rv_pdf_auto(forzar=True)
     for a in avisos:
         st.error(a)
     for e in errores:
