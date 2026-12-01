@@ -1322,6 +1322,12 @@ def _rv_pdf(nombre: str, vuelta) -> bool:
     except Exception as e:
         ss["_rv_pdf_msg"] = ("err", f"No se ha podido preparar el PDF para los revisores: {e}")
         return False
+    try:      # la revisión numera las preguntas como el PDF (los modelos barajan el orden)
+        _mA = next((m for m in ef.get("_master") or [] if m.get("letra_version") == "A"), None) or (ef.get("_master") or [None])[0]
+        if _mA:
+            RV.actualizar_meta(nombre, orden_pdf=[q.get("ID_Pregunta", "") for q in _mA["preguntas"]])
+    except Exception:
+        pass
     ss["_rv_pdf_msg"] = ("ok", "PDF guardado en la base de datos: ya lo pueden ver los revisores.")
     return True
 

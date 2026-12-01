@@ -388,7 +388,7 @@ _BASE_CSS = """
 .stElementContainer:has(.ui-mode-probe) { display: none !important; }
 .mono { font-family: var(--mono, Consolas, monospace) !important; font-variant-numeric: tabular-nums; }
 
-.st-key-topnav { gap: 2px !important; border-bottom: 1px solid var(--border2, #dee2e6); margin: 2px 0 18px 0; flex-wrap: wrap; }
+.st-key-topnav { gap: 2px !important; border-bottom: 1px solid var(--border2, #dee2e6); margin: 0 0 10px 0; flex-wrap: wrap; }
 .st-key-topnav [data-testid="stPageLink-NavLink"] {
   background: transparent !important; border-radius: 0 !important;
   padding: 8px 16px !important; margin-bottom: -1px;
@@ -404,7 +404,7 @@ _BITACORA_CSS = """
 /* ── Lienzo ── */
 .stApp, [data-testid="stAppViewContainer"] { background: var(--bg) !important; }
 [data-testid="stHeader"] { background: transparent !important; }
-[data-testid="stMainBlockContainer"] { padding-top: 2.4rem !important; padding-bottom: 3rem !important; }
+[data-testid="stMainBlockContainer"] { padding-top: 1.6rem !important; padding-bottom: 3rem !important; }
 [data-testid="stSidebar"] { background: var(--card) !important; }
 h1, h2, h3, h4, h5 { letter-spacing: -0.01em; }
 
@@ -417,9 +417,9 @@ h1, h2, h3, h4, h5 { letter-spacing: -0.01em; }
 .tb-sub { font-family: var(--mono); font-size: 0.8rem; color: var(--muted); }
 
 /* ── Cabecera de página ── */
-.pg-head { margin: 4px 0 14px 0; }
-.pg-title { font-size: 1.75rem; font-weight: 700; color: var(--text); line-height: 1.2; letter-spacing: -0.01em; }
-.pg-sub { color: var(--muted); font-size: 1rem; margin-top: 4px; }
+.pg-head { margin: 0 0 10px 0; }
+.pg-title { font-size: 1.5rem; font-weight: 700; color: var(--text); line-height: 1.2; letter-spacing: -0.01em; }
+.pg-sub { color: var(--muted); font-size: .92rem; margin-top: 2px; }
 .sec-title { font-size: 1.05rem; font-weight: 700; color: var(--text); margin: 0 0 10px 0; }
 .sec-meta { font-size: 0.85rem; color: var(--muted); font-weight: 400; margin-left: 6px; }
 
@@ -627,6 +627,41 @@ hr { border-color: var(--border) !important; }
   box-shadow: 0 1px 2px rgba(16,24,40,.06), 0 8px 24px -12px rgba(16,24,40,.18); gap: 8px !important; }
 .st-key-rv_hoja [data-testid="stMarkdownContainer"] p, .st-key-rv_hoja [data-testid="stMarkdownContainer"] li { font-size: 16.5px; line-height: 1.6; color: var(--text); }
 .rv-en { font-weight: 600; }
+.rv-meta2 { font-size: 13px; color: var(--muted); line-height: 1.5; }
+.rv-meta2 span[title] { color: var(--text2); border-bottom: 1px dotted var(--border2); cursor: help; }
+.rv-meta2 .dif { font-size: 11px; } .rv-meta2 .dif-f { color: var(--ok); } .rv-meta2 .dif-m { color: var(--primary); } .rv-meta2 .dif-d { color: var(--err); }
+.rv-meta2 .id { font-family: var(--mono); font-size: 11.5px; margin-left: 10px; color: var(--faint); }
+/* lista de preguntas de la revisión */
+.st-key-rv_mapa { gap: 4px !important; }
+[class*="st-key-rvl_"] button { justify-content: flex-start; text-align: left; min-height: 0; padding: 5px 10px; border-radius: 8px;
+  border: 0; border-left: 4px solid var(--border2); background: var(--card2); }
+[class*="st-key-rvl_"] button p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; color: var(--text); }
+[class*="st-key-rvl_"] button div { min-width: 0; overflow: hidden; justify-content: flex-start; text-align: left; width: 100%; }
+[class*="st-key-rvl_r_"] button { border-left-color: var(--err); background: var(--err-bg); }
+[class*="st-key-rvl_o_"] button { border-left-color: #d9822b; background: var(--warn-bg); }
+[class*="st-key-rvl_g_"] button { border-left-color: var(--ok); background: var(--ok-bg); }
+[class*="st-key-rvl_"][class*="_s_"] button { outline: 2px solid var(--text); outline-offset: -2px; }
+/* ventana «Datos del examen» */
+.dx-title { font-size: 1.05rem; font-weight: 700; margin-bottom: 8px; }
+.dx-kpis { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.dx-kpis div { background: var(--card2); border-radius: 10px; padding: 8px 14px; min-width: 130px; }
+.dx-kpis b { display: block; font-size: 1.35rem; color: var(--text); } .dx-kpis span { font-size: 12.5px; color: var(--muted); }
+.dx-h { font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 14px 0 6px; }
+.dx-stack { display: flex; height: 12px; border-radius: 6px; overflow: hidden; gap: 2px; }
+.dx-stack span, .dx-leg i { background: var(--border2); }
+.dx-stack .f, .dx-leg i.f { background: var(--ok); } .dx-stack .m, .dx-leg i.m { background: var(--primary); } .dx-stack .d, .dx-leg i.d { background: var(--err); }
+.dx-stack .n, .dx-leg i.n { background: var(--ok); } .dx-stack .a, .dx-leg i.a { background: #d9822b; } .dx-stack .r, .dx-leg i.r { background: var(--err); }
+.dx-leg { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--text2); margin-top: 6px; }
+.dx-leg i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.dx-leg small { color: var(--muted); }
+.dx-b, .dx-t { display: grid; grid-template-columns: minmax(0, 1fr) 90px 26px; gap: 10px; align-items: center; padding: 3px 0; font-size: 13.5px; }
+.dx-b { font-weight: 600; color: var(--text); border-top: 1px solid var(--border); padding-top: 7px; margin-top: 4px; }
+.dx-t { color: var(--text2); padding-left: 16px; font-size: 13px; }
+.dx-b .bar, .dx-t .bar { height: 7px; background: var(--track); border-radius: 4px; overflow: hidden; }
+.dx-b .bar span, .dx-t .bar span { display: block; height: 100%; background: var(--primary); }
+.dx-t .bar span { opacity: .55; } .dx-b b, .dx-t b, .dx-o b { text-align: right; font-family: var(--mono); }
+.dx-o { display: grid; grid-template-columns: minmax(0, 1fr) 26px; gap: 10px; padding: 5px 0; border-top: 1px solid var(--border); font-size: 13.5px; }
+.dx-o.sin { color: var(--muted); font-style: italic; } .dx-n { font-size: 13px; color: var(--muted); }
 .rv-p2 { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; border-bottom: 1px solid var(--border); }
 .rv-p2:last-child { border-bottom: 0; } .rv-p2 .tx { flex: 1; min-width: 0; font-size: 14px; }
 .rv-p2 small { font-size: 12px; color: var(--muted); }

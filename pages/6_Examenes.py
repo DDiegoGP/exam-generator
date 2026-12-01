@@ -35,7 +35,8 @@ handle_oauth_callback()
 apply_theme("examenes")
 render_sidebar()
 
-page_header("🗂️", "Exámenes", "Los guardados en la base de datos: los ve cualquier profesor que la use")
+if not st.session_state.get("_rev_abrir"):     # en la revisión, la cabecera del examen ya dice dónde estás
+    page_header("🗂️", "Exámenes", "Los guardados en la base de datos: los ve cualquier profesor que la use")
 
 if not st.session_state.db_connected:
     st.warning("⚠️ Conecta la base de datos antes de continuar.")
@@ -518,16 +519,18 @@ def _revisar(eid: str):
         RV.refrescar_examenes()
         _ss["_rv_refrescado"] = eid
     row = RV.fila_examen(eid)
-    if st.button("← Volver a Exámenes", key="rv_volver"):
-        _ss.pop("_rev_abrir", None)
-        st.rerun()
     if not row:
+        if st.button("← Volver a Exámenes", key="rv_volver"):
+            _ss.pop("_rev_abrir", None)
+            st.rerun()
         st.warning("No se encuentra ese examen en la base de datos (¿estás conectado a la base de datos correcta?).")
         return
     c = A._j(row.get("Contenido", ""), {})
     mt = c.get("revision", {})
     es_autor = RV.yo() == mt.get("autor")
     test = [p for p in (c.get("test") or [])]
+    if sorted(mt.get("orden_pdf") or []) == sorted(test):      # mismo orden que el PDF (modelo A)
+        test = list(mt["orden_pdf"])
     dev = [DU.normalizar(q) for q in (c.get("dev") or [])]
     claves = ([("T", k, pid) for k, pid in enumerate(test)] + [("D", n, RV.clave_dev(q, n)) for n, q in enumerate(dev, 1)]
               + [("G", 0, RV.GENERAL)])
@@ -545,12 +548,20 @@ def _revisar(eid: str):
     con_vb = mt.get("vb", "no") != "no"
     mi_vb = RV.vb_estado(ev, vuelta).get(RV.yo()) if con_vb else None
     with st.container(border=True, key="rv_cab"):
-        h1, h2, h4, h3 = st.columns([3.2, 0.9, 0.9, 1], vertical_alignment="center")
+        h1, h2, h4, h5, h3 = st.columns([3.1, 0.75, 0.85, 1.2, 0.9], vertical_alignment="center")
+        if h1.button("Exámenes", key="rv_volver", type="tertiary", icon=":material/arrow_back:"):
+            _ss.pop("_rev_abrir", None)
+            st.rerun()
         if h4.button("Ver PDF", key="rv_pdf", use_container_width=True, help="El examen (modelo A) con las soluciones marcadas"):
             RV.dialogo_pdf(eid)
+        if h5.button("Datos del examen", key="rv_datos", use_container_width=True,
+                     help="Tamaño, dificultad y reparto por bloque, tema y objetivo"):
+            _dlg_datos(test, dev, row["Nombre"])
         h1.markdown(f"<div class='dev-hd'>{row.get('Estado', '')}{f' · vuelta {vuelta}' if vuelta > 1 else ''} · comentarios hasta el {_fecha(mt.get('limite', ''))}</div>"
-                    f"<b style='font-size:1.15rem'>{row['Nombre']}</b><div class='devq-s'>Lo prepara {mt.get('autor_nombre', '')}"
-                    + (f" · «{mt.get('mensaje', '')}»" if mt.get("mensaje") else "") + "</div>", unsafe_allow_html=True)
+                    f"<b style='font-size:1.15rem'>{row['Nombre']}</b><div class='devq-s'>"
+                    + ("Eres el autor: aquí respondes, aplicas y cierras; avisos, plazo y vueltas en Generador › Revisión"
+                       if es_autor else f"Lo prepara {mt.get('autor_nombre', '')}"
+                       + (f" · «{mt.get('mensaje', '')}»" if mt.get("mensaje") else "")) + "</div>", unsafe_allow_html=True)
         h2.markdown(f"<div class='rv-prog'><small>Has visto</small><b>{min(vis.get(RV.yo(), 0), n_tot)} de {n_tot}</b></div>",
                     unsafe_allow_html=True)
         if h3.button("Actualizar", key="rv_act", use_container_width=True, help="Ver los comentarios nuevos de los demás"):
@@ -576,20 +587,18 @@ def _revisar(eid: str):
                         unsafe_allow_html=True)
         if cambiadas:
             st.toggle("Ver solo lo que ha cambiado", key=f"rv_solo_{eid}")
-    t1, t2 = st.columns([3, 1.2], vertical_alignment="center")
-    if es_autor:
-        t1.markdown("<div class='devq-s'>Eres el autor: puedes responder, aplicar las propuestas y cerrar las conversaciones "
-                    "aquí. Avisar, recordatorios, plazo y vueltas, en Generador › Revisión.</div>", unsafe_allow_html=True)
     if "rv_mapa_on" not in _ss:
         _ss["rv_mapa_on"] = True
-    t2.toggle("Lista de preguntas", key="rv_mapa_on")
     if _ss["rv_mapa_on"]:
-        col_m, col_q = st.columns([0.95, 3], gap="medium")
+        col_m, col_q = st.columns([1.25, 3], gap="medium")
     else:
         col_m, col_q = None, st.container()
     if col_m is not None:
         with col_m.container(border=True, key="rv_mapa"):
-            _mapa(claves, res, sel_k, dev)
+            _mapa(claves, sel_k, dev, ev, es_autor)
+    else:
+        if st.button("Mostrar la lista de preguntas", key="rv_mapa_show", type="tertiary", icon=":material/left_panel_open:"):
+            _ss["rv_mapa_on"] = True; st.rerun()
     with col_q.container(border=True, key="rv_preg"):
         pos = [x[2] for x in claves].index(_ss[sel_k])
         t_, k, key = claves[pos]
@@ -655,9 +664,8 @@ def _revisar(eid: str):
             opc = RV.sobre_dev(q)
             datos = {**q, "_tipo": "D"}
         else:
-            n2.markdown("<b>Examen en general</b><div class='devq-s'>Longitud, reparto de temas, dificultad, puntuación…</div>",
-                        unsafe_allow_html=True)
-            _datos_examen(test, dev)
+            n2.markdown("<b>Examen en general</b><div class='devq-s'>Longitud, reparto de temas, dificultad, puntuación… "
+                        "Las cifras, en «Datos del examen».</div>", unsafe_allow_html=True)
             opc = RV.SOBRE_GENERAL
             datos = None
         if t_ != "G":
@@ -677,97 +685,138 @@ def _md(texto) -> str:
     return t
 
 
-def _mapa(claves, res, sel_k, dev):
-    """Lista de preguntas de la revisión: número, color por dificultad y cuántas conversaciones tiene."""
+def _snip(t: str, n: int = 58) -> str:
+    import re as _re
+    t = _re.sub(r"\$\$.*?\$\$|\\begin\{tikzpicture\}.*?\\end\{tikzpicture\}", " … ", str(t or ""), flags=_re.S)
+    t = _re.sub(r"[\\*_`#<>]|\$", "", t).replace("\n", " ").strip()
+    return (t[:n] + "…") if len(t) > n else t
+
+
+def _mapa(claves, sel_k, dev, ev, es_autor: bool):
+    """Lista de preguntas: una fila por pregunta, con color según lo que requiere (propuestas por resolver,
+    conversaciones abiertas, todo cerrado, sin comentarios), nº de conversaciones y ✓ si ya la has visto."""
+    import html as _h
     import revision as RV
-    st.markdown("<div class='dev-hd'>Test</div>", unsafe_allow_html=True)
-    with st.container(horizontal=True, gap="small", key="rv_mapa_t"):
-        for t_, k, key in claves:
-            if t_ != "T":
-                continue
-            d = _dif_dk(_bank.get(key, {}).get("dificultad", ""))
-            a, n = res.get(key, (0, 0))
-            if st.button(f"{k + 1}" + (f" · {n}" if n else ""), key=f"rvq_{d}_{'c' if a else 'n'}_{'s' if _ss[sel_k] == key else 'n'}_{k}",
-                         help=(f"{n} conversación(es), {a} abiertas" if n else "Sin comentarios")):
+    hs = RV.hilos(ev)
+    est = {}
+    for h in hs:
+        e = est.setdefault(h["pregunta"], {"p": 0, "a": 0, "n": 0})
+        e["n"] += 1
+        if not h["cierre"]:
+            e["a"] += 1
+            if h["prop"]:
+                e["p"] += 1
+    vistas = set(ev[(ev["Tipo"] == "visto") & (ev["Autor"] == RV.yo())]["Pregunta"]) if not ev.empty else set()
+    vistas |= set(_ss.get(f"_rev_visto_{ev['ID_Examen'].iloc[0]}") or set()) if not ev.empty else set()
+    with st.container(key="seg_rvlf"):
+        filtro = st.radio("Ver", ["Todas", "Pendientes"] + ([] if es_autor else ["No vistas"]), horizontal=True,
+                          key="rv_lf", label_visibility="collapsed")
+    dev_n = {RV.clave_dev(q, n): q for n, q in enumerate(dev, 1)}
+    for t_, k, key in claves:
+        e = est.get(key, {"p": 0, "a": 0, "n": 0})
+        col = "r" if e["p"] else ("o" if e["a"] else ("g" if e["n"] else "n"))
+        if filtro == "Pendientes" and col not in ("r", "o"):
+            continue
+        if filtro == "No vistas" and (key in vistas or t_ == "G"):
+            continue
+        if t_ == "T":
+            num, txt = str(k + 1), _snip(_bank.get(key, {}).get("enunciado", key))
+        elif t_ == "D":
+            num, txt = f"D{k}", _snip(dev_n.get(key, {}).get("txt", ""))
+        else:
+            num, txt = "·", "Examen en general"
+        info = (f"{e['p']} propuesta{'s' if e['p'] != 1 else ''} · " if e["p"] else "") + \
+               (f"{e['a']} abierta{'s' if e['a'] != 1 else ''}" if e["a"] else (f"{e['n']} cerrada{'s' if e['n'] != 1 else ''}" if e["n"] else ""))
+        on = _ss[sel_k] == key
+        visto = key in vistas and t_ != "G" and not es_autor
+        lab = f"**{num}** {txt.replace('[', '(').replace(']', ')')}"
+        with st.container(key=f"rvl_{col}_{'s' if on else 'n'}_{t_}{k}"):
+            if st.button(lab + (f" 💬 {e['n']}" if e["n"] else "") + (" ✓" if visto else ""), key=f"rvlb_{t_}{k}",
+                         use_container_width=True, help=(info or "Sin comentarios") + (" · ya la has visto" if visto else "")):
                 _ss[sel_k] = key; st.rerun()
-    if dev:
-        st.markdown("<div class='dev-hd' style='margin-top:8px'>Desarrollo</div>", unsafe_allow_html=True)
-        with st.container(horizontal=True, gap="small", key="rv_mapa_d"):
-            for t_, k, key in claves:
-                if t_ == "D":
-                    a, n = res.get(key, (0, 0))
-                    if st.button(f"D{k}" + (f" · {n}" if n else ""), key=f"rvq_m_{'c' if a else 'n'}_{'s' if _ss[sel_k] == key else 'n'}_d{k}"):
-                        _ss[sel_k] = key; st.rerun()
-    a, n = res.get(RV.GENERAL, (0, 0))
-    if st.button(f"Examen en general" + (f" · {n}" if n else ""), key="rv_gen", use_container_width=True,
-                 type="primary" if _ss[sel_k] == RV.GENERAL else "secondary"):
-        _ss[sel_k] = RV.GENERAL; st.rerun()
-    st.caption("Color: dificultad · número: conversaciones · borde naranja: con conversaciones abiertas.")
+    st.caption("Rojo: propuestas por resolver · naranja: conversaciones abiertas · verde: todo cerrado · gris: sin comentarios.")
+    if st.button("Ocultar la lista", key="rv_mapa_hide", type="tertiary", icon=":material/left_panel_close:",
+                 help="La pregunta pasa a ocupar todo el ancho"):
+        _ss["rv_mapa_on"] = False; st.rerun()
 
 
 def _meta_html(p: dict, key: str) -> str:
-    """Metadatos de la pregunta, bien visibles: bloque, tema, objetivo, dificultad y último uso."""
+    """Metadatos en una línea discreta; los nombres completos, al pasar el ratón."""
+    import html as _h
     from app_utils import nombre_objetivo
-    chips = [("Bloque", nombre_bloque(str(p.get("bloque", ""))), ""),
-             ("Tema", nombre_tema(str(p.get("Tema", ""))).removeprefix("Tema "), "")]
+    b = str(p.get("bloque", ""))
+    t = str(p.get("Tema", "")).removesuffix(".0")
+    partes = [(b.replace("BLOQUE", "Bloque"), nombre_bloque(b)), (f"Tema {t}", nombre_tema(t))]
     obj = str(p.get("objetivo", "") or "").strip()
     if obj not in ("", "nan", "None"):
-        chips.append(("Objetivo", nombre_objetivo(obj), ""))
-    if str(p.get("dificultad", "")).strip():
-        chips.append(("Dificultad", str(p.get("dificultad", "")), f" dif-{_dif_dk(p.get('dificultad', ''))}"))
+        partes.append((obj, nombre_objetivo(obj)))
+    d = str(p.get("dificultad", "")).strip()
     us = str(p.get("usada", "") or "").strip()[:10]
-    chips.append(("Usada", _fecha(us) if us not in ("", "nan", "None") else "nunca", ""))
-    return ("<div class='rv-meta'>" + "".join(f"<span class='c{c}'><small>{a}</small>{b}</span>" for a, b, c in chips)
-            + f"<span class='id'>{key}</span></div>")
+    h = " · ".join(f"<span title='{_h.escape(tt)}'>{_h.escape(x)}</span>" for x, tt in partes)
+    if d:
+        h += f" · <span class='dif dif-{_dif_dk(d)}'>●</span> {_h.escape(d)}"
+    h += f" · {'usada ' + _fecha(us) if us not in ('', 'nan', 'None') else 'nunca usada'}"
+    return f"<div class='rv-meta2'>{h}<span class='id'>{_h.escape(key)}</span></div>"
 
 
-def _datos_examen(test: list, dev: list):
-    """«Examen en general»: tamaño, puntos y reparto por dificultad, bloque, tema y objetivo, y el uso previo."""
+@st.dialog("Datos del examen", width="large")
+def _dlg_datos(test: list, dev: list, nombre: str):
+    """Tamaño, dificultad, uso anterior y reparto por bloque (con sus temas) y por objetivo."""
+    import html as _h
     import desarrollo_ui as DU
     from app_utils import nombre_objetivo
     ps = [_bank.get(k, {}) for k in test]
     n = len(ps)
     pts_dev = sum(DU.puntos(q) for q in dev)
-
-    def barras(cnt: dict, nom=lambda x: x):
-        mx = max(cnt.values() or [1])
-        return "".join(f"<div class='pv-b'><span>{nom(k)}</span><span class='bar'><span style='width:{100 * v / mx:.0f}%'></span></span><b>{v}</b></div>"
-                       for k, v in cnt.items())
-
-    def cuenta(f):
-        c = {}
-        for p in ps:
-            k = f(p)
-            c[k] = c.get(k, 0) + 1
-        return c
-    difs = cuenta(lambda p: {"f": "Fácil", "m": "Media", "d": "Difícil"}[_dif_dk(p.get("dificultad", ""))])
-    blq = dict(sorted(cuenta(lambda p: str(p.get("bloque", ""))).items()))
-    tem = dict(sorted(cuenta(lambda p: (str(p.get("bloque", "")), str(p.get("Tema", "")).removesuffix(".0"))).items(),
-                      key=lambda kv: (kv[0][0], int(kv[0][1]) if kv[0][1].isdigit() else 999)))
-    obj = cuenta(lambda p: str(p.get("objetivo", "") or "").strip() or "—")
+    dif = {"f": 0, "m": 0, "d": 0}
+    for p in ps:
+        dif[_dif_dk(p.get("dificultad", ""))] += 1
+    hoy1 = (datetime.date.today() - datetime.timedelta(days=365)).isoformat()
     usos = [str(p.get("usada", "") or "").strip()[:10] for p in ps]
     nunca = sum(1 for u in usos if u in ("", "nan", "None"))
-    hace1 = sum(1 for u in usos if u not in ("", "nan", "None") and u >= (datetime.date.today() - datetime.timedelta(days=365)).isoformat())
-    st.markdown("<div class='dev-hd' style='margin-top:6px'>Datos del examen</div>", unsafe_allow_html=True)
-    c1, c2, c3 = st.columns(3, gap="small")
-    with c1.container(border=True, key="rvd_res"):
-        st.markdown(f"<div class='pv-ph'>Tamaño</div><div class='pv-kv'><span>Preguntas de test</span><b>{n}</b></div>"
-                    + (f"<div class='pv-kv'><span>Preguntas de desarrollo</span><b>{len(dev)} · {pts_dev:g} pt</b></div>" if dev else "")
-                    + f"<div class='pv-kv'><span>Tiempo estimado</span><b>≈ {round(1.5 * n + 15 * pts_dev)} min</b></div>"
-                    + "<div class='pv-ph' style='margin-top:10px'>Dificultad</div>" + barras(difs)
-                    + "<div class='pv-ph' style='margin-top:10px'>Uso anterior</div>"
-                    f"<div class='pv-kv'><span>Nunca usadas</span><b>{nunca}</b></div>"
-                    f"<div class='pv-kv'><span>Usadas en el último año</span><b>{hace1}</b></div>"
-                    f"<div class='pv-kv'><span>Usadas antes</span><b>{n - nunca - hace1}</b></div>", unsafe_allow_html=True)
-    with c2.container(border=True, key="rvd_blq"):
-        st.markdown("<div class='pv-ph'>Por bloque</div>" + barras(blq, nombre_bloque)
-                    + "<div class='pv-ph' style='margin-top:10px'>Por tema</div>"
-                    + barras(tem, lambda k: f"{k[0].replace('BLOQUE ', '')} · {nombre_tema(k[1])}"), unsafe_allow_html=True)
-    with c3.container(border=True, key="rvd_obj"):
-        st.markdown("<div class='pv-ph'>Por objetivo</div>" + (barras(obj, lambda k: k if k == "—" else nombre_objetivo(k))
-                                                             if any(k != "—" for k in obj) else
-                                                             "<div class='pv-n'>Las preguntas no tienen objetivo asignado.</div>"),
-                    unsafe_allow_html=True)
+    reciente = sum(1 for u in usos if u not in ("", "nan", "None") and u >= hoy1)
+    antes = n - nunca - reciente
+
+    def seg(vals):     # barra apilada [(n, clase, etiqueta)]
+        tot = sum(v for v, _, _ in vals) or 1
+        return ("<div class='dx-stack'>" + "".join(f"<span class='{c}' style='flex:{v}' title='{e}: {v}'></span>" for v, c, e in vals if v)
+                + "</div><div class='dx-leg'>" + "".join(f"<span><i class='{c}'></i>{e} <b>{v}</b> <small>({round(100 * v / tot)} %)</small></span>"
+                                                          for v, c, e in vals) + "</div>")
+
+    st.markdown(f"<div class='dx-title'>{_h.escape(nombre)}</div><div class='dx-kpis'>"
+                f"<div><b>{n}</b><span>preguntas de test</span></div>"
+                + (f"<div><b>{len(dev)}</b><span>de desarrollo · {pts_dev:g} pt</span></div>" if dev else "")
+                + f"<div><b>≈ {round(1.5 * n + 15 * pts_dev)} min</b><span>tiempo estimado</span></div></div>"
+                "<div class='dx-h'>Dificultad</div>" + seg([(dif["f"], "f", "Fácil"), (dif["m"], "m", "Media"), (dif["d"], "d", "Difícil")])
+                + "<div class='dx-h'>Uso anterior</div>" + seg([(nunca, "n", "Nunca usadas"), (antes, "a", "Hace más de un año"),
+                                                                (reciente, "r", "En el último año")]), unsafe_allow_html=True)
+    blq = {}
+    for p in ps:
+        b = str(p.get("bloque", ""))
+        t = str(p.get("Tema", "")).removesuffix(".0")
+        blq.setdefault(b, {})
+        blq[b][t] = blq[b].get(t, 0) + 1
+    mx = max((sum(v.values()) for v in blq.values()), default=1)
+    filas = ""
+    for b in sorted(blq):
+        nb = sum(blq[b].values())
+        filas += (f"<div class='dx-b'><span class='l'>{_h.escape(nombre_bloque(b))}</span><span class='bar'><span style='width:{100 * nb / mx:.0f}%'></span></span>"
+                  f"<b>{nb}</b></div>")
+        for t in sorted(blq[b], key=lambda x: int(x) if x.isdigit() else 999):
+            filas += (f"<div class='dx-t'><span class='l'>{_h.escape(nombre_tema(t))}</span><span class='bar'><span style='width:{100 * blq[b][t] / mx:.0f}%'></span></span>"
+                      f"<b>{blq[b][t]}</b></div>")
+    obj = {}
+    for p in ps:
+        o = str(p.get("objetivo", "") or "").strip()
+        obj[o if o not in ("nan", "None") else ""] = obj.get(o if o not in ("nan", "None") else "", 0) + 1
+    sin = obj.pop("", 0)
+    c1, c2 = st.columns([1.35, 1], gap="medium")
+    c1.markdown("<div class='dx-h'>Por bloque y tema</div>" + filas, unsafe_allow_html=True)
+    c2.markdown("<div class='dx-h'>Por objetivo</div>"
+                + ("".join(f"<div class='dx-o'><span class='l'>{_h.escape(nombre_objetivo(o))}</span><b>{v}</b></div>" for o, v in sorted(obj.items()))
+                   if obj else "<div class='dx-n'>Ninguna pregunta tiene objetivo asignado.</div>")
+                + (f"<div class='dx-o sin'><span class='l'>Sin objetivo</span><b>{sin}</b></div>" if sin and obj else ""),
+                unsafe_allow_html=True)
 
 
 def _dif_dk(d) -> str:
