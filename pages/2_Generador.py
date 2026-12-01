@@ -1274,7 +1274,9 @@ def _rv_cierre(nombre: str, row: dict):
                   f"{r['res']['Descartado']} descartadas" + (f", {r['abiertas']} sin cerrar" if r["abiertas"] else "") + ".\n"
                   + (f"Visto bueno: {', '.join(r['vb']) or 'nadie'}.\n" if m.get("vb", "no") != "no" else "")
                   + "\nGracias por la revisión.\n")
-        st.link_button("Abrir el correo de cierre", RV.mailto(inv, f"Examen cerrado: {nombre}", cuerpo))
+        c1, c2 = st.columns(2)
+        c1.link_button("Abrir el correo de cierre en Gmail", RV.gmail(inv, f"Examen cerrado: {nombre}", cuerpo), use_container_width=True)
+        c2.link_button("Con otro programa de correo", RV.mailto(inv, f"Examen cerrado: {nombre}", cuerpo), use_container_width=True)
 
 
 def _tab_revision():
@@ -1350,12 +1352,15 @@ def _tab_revision():
             ("Cambios desde la vuelta anterior:\n" + "".join(f"- {x['txt']}\n" for x in meta.get("cambios") or []) + "\n"
              if _vu > 1 and meta.get("cambios") else "") + \
             f"Comentarios hasta el {lim}.\n\nEnlace a la revisión en la app:\n{link}\n"
-        mt = RV.mailto(meta.get("invitados") or [], f"Revisión del examen {nombre}" + (f" (vuelta {_vu})" if _vu > 1 else ""), cuerpo)
+        _asu = f"Revisión del examen {nombre}" + (f" (vuelta {_vu})" if _vu > 1 else "")
+        mt = RV.mailto(meta.get("invitados") or [], _asu, cuerpo)
+        gm = RV.gmail(meta.get("invitados") or [], _asu, cuerpo)
         if ss.pop("_rv_avisar", False):
             st.success("Examen enviado. Avisa a tus compañeros con el correo ya preparado:")
-        b1, b2 = st.columns([1.2, 3], vertical_alignment="center")
-        b1.link_button("Abrir el correo para avisar", mt, use_container_width=True)
-        b2.code(link, language=None)
+        b1, b2, b3 = st.columns([1.2, 1.2, 2.6], vertical_alignment="center")
+        b1.link_button("Avisar por Gmail", gm, type="primary", use_container_width=True)
+        b2.link_button("Con otro programa de correo", mt, use_container_width=True)
+        b3.code(link, language=None)
         hs = RV.hilos(ev)
         ab = sum(1 for h in hs if not h["cierre"])
         n_prop = sum(1 for h in hs if h["prop"] and not h["cierre"])

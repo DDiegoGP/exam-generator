@@ -241,6 +241,12 @@ def enlace(id_examen: str) -> str:
     return f"{base}/Examenes?" + urllib.parse.urlencode(q)
 
 
+def gmail(para: list, asunto: str, cuerpo: str) -> str:
+    """Ventana de redactar de Gmail ya rellena (no depende del programa de correo de Windows)."""
+    return "https://mail.google.com/mail/?" + urllib.parse.urlencode(
+        {"view": "cm", "fs": "1", "to": ",".join(para), "su": asunto, "body": cuerpo}, quote_via=urllib.parse.quote)
+
+
 def mailto(para: list, asunto: str, cuerpo: str) -> str:
     return ("mailto:" + ",".join(para) + "?" +
             urllib.parse.urlencode({"subject": asunto, "body": cuerpo}, quote_via=urllib.parse.quote))
