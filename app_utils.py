@@ -537,6 +537,11 @@ def connect_db_from_gsheets(token: dict, spreadsheet_url: str) -> tuple:
         st.session_state["_upload_name"]   = f"GSheets: {sh.title}"
         if _otra:
             limpiar_estado_examen()
+        try:
+            import sesion as SES
+            SES.anotar_usada(_oauth_cfg(), spreadsheet_id, sh.title)
+        except Exception:
+            pass
         n_blq = len(st.session_state.bloques)
         return True, f"Conectado: {sh.title} · {len(df)} preguntas en {n_blq} hoja(s)"
     except Exception as e:
@@ -691,7 +696,7 @@ def _google_oauth_url(cfg: dict) -> str:
         "response_type": "code",
         "scope":         _GSHEETS_SCOPES,
         "access_type":   "offline",
-        "prompt":        "select_account",
+        "prompt":        "select_account consent",   # consent: Google da siempre el permiso renovable (sesión recordada)
     }
     if st.session_state.get("_deeplink"):          # al volver de Google se abre la revisión del enlace
         params["state"] = json.dumps(st.session_state["_deeplink"])
@@ -736,10 +741,15 @@ def handle_oauth_callback():
         cfg = _oauth_cfg()
         if not cfg.get("client_id"):
             return
+        import sesion as SES
+        SES.render_cookie()
         params = st.query_params
         if "rev" in params:                        # enlace de un correo de revisión
             st.session_state["_deeplink"] = {"rev": params.get("rev", ""), "db": params.get("db", "")}
         if "code" not in params:
+            if SES.restaurar(cfg):                 # sesión recordada en este navegador
+                _abrir_ultima(cfg)
+            SES.token_al_dia(cfg)
             _procesar_enlace(cfg)
             return
         if params.get("state"):
@@ -755,9 +765,12 @@ def handle_oauth_callback():
         with st.spinner("Completando autenticación con Google…"):
             token    = _exchange_code(code, cfg)
             userinfo = _google_userinfo(token.get("access_token", ""))
+        import time as _t
+        token["expires_at"] = _t.time() + int(token.get("expires_in", 3600))
         st.session_state["google_token"]      = token
         st.session_state["google_user_email"] = userinfo.get("email", "")
         st.session_state["google_user_name"]  = userinfo.get("name", "")
+        SES.guardar(cfg)
         st.query_params.clear()
         if st.session_state.get("_deeplink"):
             _procesar_enlace(cfg)
@@ -765,6 +778,15 @@ def handle_oauth_callback():
     except Exception as e:
         st.error(f"Error en autenticación Google: {e}")
         st.query_params.clear()
+
+
+def _abrir_ultima(cfg: dict):
+    """«Abrir siempre la última»: al entrar con la sesión recordada, conecta la última base usada (salvo enlace)."""
+    ss = st.session_state
+    if ss.get("_db_auto") and not ss.get("db_connected") and not ss.get("_deeplink") and ss.get("_db_usadas"):
+        u = ss["_db_usadas"][0]
+        ok, msg = connect_db_from_gsheets(ss["google_token"], f"https://docs.google.com/spreadsheets/d/{u['id']}")
+        ss.setdefault("_toasts" if ok else "_toasts_err", []).append(msg)
 
 
 def _procesar_enlace(cfg: dict):
@@ -833,8 +855,8 @@ def _render_gsheets_oauth(p: str = ""):
                 st.error(msg)
 
         if gc2.button("🚪 Salir", key=p + "btn_logout_google", use_container_width=True):
-            for k in ("google_token", "google_user_email", "_gsheets_url", "_gsheets_title"):
-                st.session_state.pop(k, None)
+            import sesion as SES
+            SES.salir(cfg)
             st.rerun()
 
     st.divider()
@@ -864,35 +886,86 @@ def _hace(dt) -> str:
     return f"{local:%d/%m/%Y}"
 
 
-def _hojas_recientes(n: int = 6):
-    """Últimas hojas de cálculo de Google abiertas por la cuenta (Google Drive; la app no guarda nada).
-    Devuelve lista de dicts {id, name, viewedByMeTime} o None si falla. Se guarda 5 min en la sesión."""
-    import time as _time
+def _abrir_hoja(token: dict, fid: str, nombre: str):
     ss = st.session_state
-    tok = (ss.get("google_token") or {}).get("access_token")
-    if not tok:
-        return None
-    c = ss.get("_recent_sheets")
-    if c and _time.time() - c[0] < 300:
-        return c[1]
+    with st.spinner(f"Abriendo «{nombre}»…"):
+        ok, msg = connect_db_from_gsheets(token, f"https://docs.google.com/spreadsheets/d/{fid}")
+    ss.setdefault("_toasts" if ok else "_toasts_err", []).append(msg)
+    ss["_db_err"] = "" if ok else msg
+    st.rerun()
+
+
+def _fila_base(p: str, token: dict, f: dict, sub: str, sec: str):
+    """Una base de datos de la lista: la fila entera se pulsa para abrirla; el nombre ocupa todo el ancho."""
+    import html as _h
+    ss = st.session_state
+    cur = f.get("id") == ss.get("_gsheets_id")
+    nm = _h.escape(str(f.get("name") or f.get("n") or ""))
+    tag = " <span class='dbp-tag'>conectada</span>" if cur else ""
+    with st.container(key=f"dbrow_{p or 'side'}_{sec}_{re.sub(r'[^A-Za-z0-9]', '', f['id'])[:24]}"):
+        st.markdown(f"<div class='dbp-row{' cur' if cur else ''}' title='{nm}'><span class='ic'>▦</span><span class='tx'>"
+                    f"<b>{nm}</b><small>{_h.escape(sub)}{tag}</small></span></div>", unsafe_allow_html=True)
+        if not cur and st.button("Abrir", key=f"{p}ab_{sec}_{f['id']}", type="tertiary"):
+            _abrir_hoja(token, f["id"], f.get("name") or f.get("n") or "")
+
+
+def _sub_base(f: dict) -> str:
+    import sesion as SES
+    partes = [SES.de_quien(f)] if "ownedByMe" in f else []
     try:
-        import requests
-        r = requests.get(
-            "https://www.googleapis.com/drive/v3/files",
-            params={"q": "mimeType='application/vnd.google-apps.spreadsheet' and trashed=false",
-                    "orderBy": "viewedByMeTime desc", "pageSize": n,
-                    "fields": "files(id,name,viewedByMeTime,modifiedTime)"},
-            headers={"Authorization": f"Bearer {tok}"}, timeout=10)
-        if r.status_code != 200:
-            ss["_recent_sheets_err"] = f"{r.status_code}: {r.text[:200]}"
-            return None
-        files = r.json().get("files", [])
-        ss["_recent_sheets"] = (_time.time(), files)
-        ss.pop("_recent_sheets_err", None)
-        return files
-    except Exception as e:
-        ss["_recent_sheets_err"] = str(e)[:200]
-        return None
+        vt = datetime.datetime.fromisoformat(str(f.get("modifiedTime", "")).replace("Z", "+00:00"))
+        partes.append("modificada " + _hace(vt))
+    except ValueError:
+        pass
+    return " · ".join(partes)
+
+
+def _lista_bases(p: str, token: dict):
+    """Usadas últimamente, bases de exámenes del Drive (propias y compartidas), buscador y resto de hojas."""
+    import sesion as SES
+    ss = st.session_state
+    cand = SES.candidatas()
+    info = {f["id"]: f for f in (cand or [])}
+    usadas = ss.get("_db_usadas", [])
+    if usadas:
+        st.markdown("<div class='dbp-lbl'>Usadas últimamente</div>", unsafe_allow_html=True)
+        for u in usadas:
+            f = dict(info.get(u["id"], {}), id=u["id"], name=info.get(u["id"], {}).get("name") or u.get("n", ""))
+            sub = _sub_base(f) if u["id"] in info else ""
+            if f["id"] == ss.get("_gsheets_id") and ss.get("db_connected"):
+                sub = f"{len(ss.df_preguntas)} preguntas" + (" · " + sub if sub else "")
+            _fila_base(p, token, f, sub, "u")
+        auto = st.checkbox("Abrir siempre la última", value=bool(ss.get("_db_auto")), key=p + "db_auto",
+                           help="Al entrar, se conecta sola la primera de esta lista (útil mientras pruebas).")
+        if auto != bool(ss.get("_db_auto")):
+            ss["_db_auto"] = auto
+            SES.guardar(_oauth_cfg())
+    vistos = {u["id"] for u in usadas}
+    st.markdown("<div class='dbp-lbl'>Bases de exámenes en tu Drive</div>", unsafe_allow_html=True)
+    if cand is None:
+        st.caption("No se ha podido leer Google Drive (puede faltar activar la «Google Drive API» en Google Cloud). "
+                   "Mientras, usa «Otras formas de conectar».")
+    else:
+        bases = [f for f in cand if f.get("db") and f["id"] not in vistos][:8]
+        if not bases:
+            st.caption("No hay otras bases de exámenes recientes. Búscala por nombre.")
+        for f in bases:
+            _fila_base(p, token, f, _sub_base(f), "d")
+    q = st.text_input("Buscar por nombre", key=p + "db_busca", placeholder="Buscar por nombre…",
+                      label_visibility="collapsed")
+    if q.strip():
+        res = SES.buscar(q)
+        if res is None:
+            st.caption("No se ha podido buscar en Google Drive.")
+        elif not res:
+            st.caption("Ninguna hoja de cálculo con ese nombre.")
+        for f in sorted(res or [], key=lambda f: not f.get("db")):
+            _fila_base(p, token, f, _sub_base(f) + ("" if f.get("db") else " · no parece una base de exámenes"), "b")
+    otras = [f for f in (cand or []) if not f.get("db")]
+    if otras:
+        with st.expander(f"Ver todas las hojas ({len(otras)} más)"):
+            for f in otras:
+                _fila_base(p, token, f, _sub_base(f), "o")
 
 
 def _render_db_panel_bitacora(p: str = ""):
@@ -907,12 +980,21 @@ def _render_db_panel_bitacora(p: str = ""):
                     unsafe_allow_html=True)
         st.link_button("Entrar con Google", url=_google_oauth_url(cfg), type="primary", use_container_width=True)
     elif con_google:
+        import sesion as SES
         email = ss.get("google_user_email", "") or "sesión activa"
         st.markdown(f"<div class='dbp-acc'><span class='av'>{(email[:1] or 'G').upper()}</span>"
                     f"<span><b>Cuenta de Google</b><small>{email}</small></span></div>", unsafe_allow_html=True)
-        if st.button("Cerrar sesión", key=p + "btn_logout_google", type="tertiary"):
-            for k in ("google_token", "google_user_email", "_gsheets_url", "_gsheets_title", "_recent_sheets"):
-                ss.pop(k, None)
+        c1, c2 = st.columns([3, 1], vertical_alignment="center")
+        r30 = c1.checkbox("Recordar 30 días", value=bool(ss.get("_ses_30")), key=p + "ses_30",
+                          help="Sin marcar, la sesión se recuerda hasta cerrar el navegador. Márcalo solo en tu "
+                               "ordenador: quien use este navegador entrará con tu cuenta. «Salir» lo borra todo.")
+        if r30 != bool(ss.get("_ses_30")):
+            ss["_ses_30"] = r30
+            SES.guardar(cfg)
+            st.rerun()
+        if c2.button("Salir", key=p + "btn_logout_google", type="tertiary",
+                     help="Cierra la sesión, olvida este navegador y anula el permiso de la app en tu cuenta de Google"):
+            SES.salir(cfg)
             st.rerun()
 
     # ── Conexión actual ───────────────────────────────────────────────────
@@ -954,34 +1036,9 @@ def _render_db_panel_bitacora(p: str = ""):
     if ss.get("_db_err"):
         st.error(ss["_db_err"])
 
-    # ── Hojas recientes de la cuenta ──────────────────────────────────────
+    # ── Bases de datos de la cuenta ───────────────────────────────────────
     if token:
-        rec = _hojas_recientes()
-        st.markdown("<div class='dbp-lbl'>Hojas recientes de tu cuenta</div>", unsafe_allow_html=True)
-        if rec is None:
-            st.caption("No se ha podido leer la lista de Google Drive. Si es la primera vez, puede que haya que "
-                       "activar la «Google Drive API» en Google Cloud. Mientras, usa «Otras formas de conectar».")
-        elif not rec:
-            st.caption("No hay hojas de cálculo recientes en esta cuenta.")
-        for f in (rec or []):
-            cur = f.get("id") == ss.get("_gsheets_id")
-            try:
-                vt = datetime.datetime.fromisoformat(str(f.get("viewedByMeTime", "")).replace("Z", "+00:00"))
-            except ValueError:
-                vt = None
-            with st.container(key=f"dbrec_{p or 'side'}_{re.sub(r'[^A-Za-z0-9]', '', f['id'])[:20]}"):
-                r1, r2 = st.columns([5, 1.5], vertical_alignment="center", gap="small")
-                _nm = str(f.get("name", "")).replace("<", "&lt;")
-                r1.markdown(f"<div class='dbp-rec{' cur' if cur else ''}' title='{_nm}'><span class='ic'>▦</span><span class='tx'>"
-                            f"<b>{_nm}</b><small>{('abierta ' + _hace(vt)) if vt else ''}"
-                            f"{' <span class=dbp-tag>conectada</span>' if cur else ''}</small></span></div>",
-                            unsafe_allow_html=True)
-                if not cur and r2.button("Abrir", key=f"{p}rec_{f['id']}", type="tertiary"):
-                    with st.spinner(f"Abriendo «{f.get('name', '')}»…"):
-                        ok, msg = connect_db_from_gsheets(token, f"https://docs.google.com/spreadsheets/d/{f['id']}")
-                    ss.setdefault("_toasts" if ok else "_toasts_err", []).append(msg)
-                    ss["_db_err"] = "" if ok else msg
-                    st.rerun()
+        _lista_bases(p, token)
 
     # ── Otras formas de conectar ──────────────────────────────────────────
     with st.expander("Otras formas de conectar", expanded=not ss.db_connected and not token):

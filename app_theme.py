@@ -941,6 +941,19 @@ hr { border-color: var(--border) !important; }
 .dbp-rec small { font-size: 12px; color: var(--muted); }
 [class*="st-key-dbrec_"] { border-radius: 9px; padding: 2px 6px; }
 [class*="st-key-dbrec_"]:hover { background: var(--card2); }
+.st-key-eg_cookie { display: none !important; }
+[class*="st-key-dbrow_"] { position: relative; border-radius: 9px; padding: 6px 8px !important; gap: 0 !important; }
+[class*="st-key-dbrow_"]:hover { background: var(--card2); }
+[class*="st-key-dbrow_"]:has(.dbp-row.cur) { background: var(--ok-bg); }
+[class*="st-key-dbrow_"] [data-testid="stElementContainer"]:has([data-testid="stButton"]) { position: absolute; inset: 0; z-index: 2; }
+[class*="st-key-dbrow_"] [data-testid="stButton"], [class*="st-key-dbrow_"] [data-testid="stButton"] button { width: 100%; height: 100%; min-height: 0; opacity: 0; cursor: pointer; }
+.dbp-row { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.dbp-row .ic { width: 26px; height: 26px; border-radius: 7px; background: var(--ok-bg); color: var(--ok); flex: none;
+  display: flex; align-items: center; justify-content: center; font-size: 14px; margin-top: 1px; }
+.dbp-row.cur .ic { background: var(--ok); color: #fff; }
+.dbp-row .tx { min-width: 0; flex: 1; }
+.dbp-row b { display: block; color: var(--text); font-weight: 600; font-size: .9rem; line-height: 1.3; overflow-wrap: anywhere; }
+.dbp-row small { display: block; font-size: 12px; color: var(--muted); line-height: 1.35; margin-top: 1px; }
 .dbp-tag { font-size: 11.5px; font-weight: 600; border-radius: 999px; padding: 2px 8px; background: var(--ok-bg); color: var(--ok); white-space: nowrap; }
 
 /* ── Filtros comunes: etiquetas de filtros activos y recuento ── */
