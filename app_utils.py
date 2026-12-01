@@ -504,6 +504,7 @@ def connect_db_from_gsheets(token: dict, spreadsheet_url: str) -> tuple:
                            "«Enunciado»). No se ha cambiado nada.")
         _otra = st.session_state.get("_gsheets_id") != spreadsheet_id
         st.session_state["_gsheets_id"] = spreadsheet_id
+        st.session_state["_sync_base"] = {t: _norm_df(d) for t, d in dfs.items()}   # lo leído de Google (fase 0)
         dfs = _load_cfg(dfs)
 
         # Empujar a GSheets las hojas de config que no existían allí (creadas en memoria)
@@ -613,16 +614,123 @@ def reload_db():
         st.session_state["_db_loaded_at"] = datetime.datetime.now()
         st.session_state["excel_bytes"] = lib.generar_excel_bytes(dfs)
 
+def _norm_df(df) -> pd.DataFrame:
+    """Copia en texto (como lo devuelve Google Sheets) sin filas totalmente vacías."""
+    d = df.copy().fillna("").astype(str) if df is not None else pd.DataFrame()
+    d = d.replace({"nan": "", "None": "", "NaT": ""})
+    d = d.replace(to_replace=[r"^(-?\d+)\.0$", r"^(\d{4}-\d{2}-\d{2}) 00:00:00$"], value=[r"\1", r"\1"], regex=True)
+    if not d.empty:
+        d = d[(d != "").any(axis=1)]
+    return d.reset_index(drop=True)
+
+
+def fijar_base_sync(hoja: str, df):
+    """Lo que hay en Google de esa hoja según esta sesión (para saber qué ha cambiado aquí al guardar)."""
+    st.session_state.setdefault("_sync_base", {})[hoja] = _norm_df(df)
+
+
+_CLAVES_HOJA = ("ID_Pregunta", "ID_Examen", "ID", "Clave", "clave")
+
+
+def _clave_hoja(*dfs) -> str | None:
+    """Columna que identifica cada fila (única y sin vacíos en todas las versiones), o None."""
+    cols = [c for c in _CLAVES_HOJA if all(c in d.columns for d in dfs if d is not None and len(d.columns))]
+    if not cols:
+        primeras = {d.columns[0] for d in dfs if d is not None and len(d.columns)}
+        cols = list(primeras) if len(primeras) == 1 else []
+    for c in cols:
+        ok = True
+        for d in dfs:
+            if d is None or d.empty:
+                continue
+            v = d[c]
+            if (v == "").any() or v.duplicated().any():
+                ok = False
+                break
+        if ok:
+            return c
+    return None
+
+
+def _guardar_por_filas(sh, ws, hoja: str, local: pd.DataFrame) -> tuple:
+    """Fase 0: guarda en Google solo las filas que han cambiado en esta sesión y respeta lo que otros hayan
+    guardado mientras tanto. Devuelve (hoja_resultante, n_ajenos, conflictos)."""
+    import gspread.utils as gu
+    base = (st.session_state.get("_sync_base") or {}).get(hoja)
+    vals = ws.get_all_values()
+    if vals:
+        cab = vals[0]
+        filas = [r + [""] * (len(cab) - len(r)) for r in vals[1:]]
+        remoto = pd.DataFrame([r[:len(cab)] for r in filas], columns=cab)
+    else:
+        cab, remoto = [], pd.DataFrame(columns=local.columns)
+    remoto_n = _norm_df(remoto)
+    if base is None:
+        base = remoto_n.iloc[0:0]
+    clave = _clave_hoja(local, base, remoto_n) if len(local.columns) else None
+    if clave is None:                                   # hoja sin identificador fiable: como antes, entera
+        ws.clear()
+        if len(local.columns):
+            ws.update([list(local.columns)] + local.values.tolist())
+        return local, 0, []
+    cols = list(dict.fromkeys(list(remoto_n.columns) + list(local.columns)))
+    L = {r[clave]: r for r in local.to_dict("records")}
+    B = {r[clave]: r for r in base.to_dict("records")}
+    R = {r[clave]: r for r in remoto_n.to_dict("records")}
+
+    def igual(a, b):
+        return all(str(a.get(c, "")) == str(b.get(c, "")) for c in set(a) | set(b))
+    cambiadas = [k for k, r in L.items() if k not in B or not igual(r, B[k])]
+    borradas = [k for k in B if k not in L]
+    conflictos = [k for k in cambiadas if k in B and k in R and not igual(R[k], B[k]) and not igual(R[k], L[k])]
+    ajenos = sum(1 for k in R if k not in B or not igual(R[k], B[k]))
+    # resultado = lo de Google + mis cambios
+    res = {k: dict(r) for k, r in R.items()}
+    orden = list(R)
+    for k in cambiadas:
+        res[k] = {**res.get(k, {}), **L[k]}
+        if k not in orden:
+            orden.append(k)
+    for k in borradas:
+        res.pop(k, None)
+    orden = [k for k in orden if k in res]
+    final = pd.DataFrame([[res[k].get(c, "") for c in cols] for k in orden], columns=cols)
+    if not (cambiadas or borradas) and cols == cab:
+        return final, ajenos, []
+    if not vals or cols != cab:                          # columnas nuevas o hoja vacía: se reescribe entera
+        ws.clear()
+        ws.update([cols] + final.values.tolist())
+        return final, ajenos, conflictos
+    pos = {}
+    for i, r in enumerate(filas):                         # fila de cada clave en la hoja (1 = cabecera)
+        k = r[cab.index(clave)] if clave in cab else ""
+        if k and k not in pos:
+            pos[k] = i + 2
+    upd = [{"range": f"A{pos[k]}:{gu.rowcol_to_a1(pos[k], len(cols))}", "values": [[res[k].get(c, "") for c in cols]]}
+           for k in cambiadas if k in pos]
+    if upd:
+        ws.batch_update(upd, value_input_option="RAW")
+    dele = sorted((pos[k] for k in borradas if k in pos), reverse=True)
+    if dele:
+        sh.batch_update({"requests": [{"deleteDimension": {"range": {"sheetId": ws.id, "dimension": "ROWS",
+                                                                     "startIndex": r - 1, "endIndex": r}}} for r in dele]})
+    nuevas = [[res[k].get(c, "") for c in cols] for k in cambiadas if k not in pos]
+    if nuevas:
+        ws.append_rows(nuevas, value_input_option="RAW")
+    return final, ajenos, conflictos
+
+
 def sync_hoja_gsheets(bloque: str) -> bool:
-    """Reescribe la hoja del bloque en Google Sheets con el contenido actual de excel_dfs.
-    No-op si no hay conexión GSheets activa. Muestra warning si falla."""
+    """Guarda la hoja en Google Sheets fila a fila (solo lo que ha cambiado en esta sesión), incorporando lo que
+    otros profesores hayan guardado mientras tanto. No-op si no hay conexión GSheets activa."""
     _hist_registrar(bloque)
-    spreadsheet_id = st.session_state.get("_gsheets_id")
-    token          = st.session_state.get("google_token")
+    ss = st.session_state
+    spreadsheet_id = ss.get("_gsheets_id")
+    token          = ss.get("google_token")
     if not spreadsheet_id or not token:
         return False  # modo local/upload, sin GSheets activo
 
-    df_sheet = st.session_state.get("excel_dfs", {}).get(bloque)
+    df_sheet = ss.get("excel_dfs", {}).get(bloque)
     if df_sheet is None:
         return False
 
@@ -640,18 +748,28 @@ def sync_hoja_gsheets(bloque: str) -> bool:
         try:
             ws = sh.worksheet(bloque)
         except gspread.exceptions.WorksheetNotFound:
-            ws = sh.add_worksheet(title=bloque, rows=max(200, len(df_sheet) + 20), cols=20)
+            ws = sh.add_worksheet(title=bloque, rows=max(200, len(df_sheet) + 20), cols=max(20, len(df_sheet.columns) + 2))
 
-        ws.clear()
-        if len(df_sheet.columns) > 0:
-            headers = list(df_sheet.columns)
-            rows    = df_sheet.fillna("").astype(str).values.tolist()
-            ws.update([headers] + rows)
+        final, ajenos, conflictos = _guardar_por_filas(sh, ws, bloque, _norm_df(df_sheet))
+        fijar_base_sync(bloque, final)
+        if ajenos:       # la sesión pasa a ver también lo que guardaron otros
+            ss.excel_dfs[bloque] = final.copy()
+            if isinstance(ss.get("_hist_base"), dict) and bloque in ss["_hist_base"]:
+                ss["_hist_base"][bloque] = final.copy()
+            if bloque not in lib.CFG_SHEETS:
+                ss.df_preguntas = procesar_excel_dfs(ss.excel_dfs)
+            ss["excel_bytes"] = lib.generar_excel_bytes(ss.excel_dfs)
+            ss.setdefault("_toasts", []).append(
+                f"Se han incorporado {ajenos} cambio{'s' if ajenos != 1 else ''} de otros profesores en «{bloque}».")
+        if conflictos:
+            ss.setdefault("_toasts_err", []).append(
+                f"En «{bloque}», {', '.join(conflictos[:3])}{'…' if len(conflictos) > 3 else ''} "
+                f"también {'la había' if len(conflictos) == 1 else 'las había'} cambiado otro profesor: se ha guardado tu versión.")
         return True
 
     except Exception as e:
         # Guardar el error en session_state para mostrarlo DESPUÉS del rerun
-        st.session_state.setdefault("_sync_errors", []).append(
+        ss.setdefault("_sync_errors", []).append(
             f"⚠️ No se pudo sincronizar '{bloque}' con Google Sheets: {e}. "
             "Descarga el Excel desde el sidebar para no perder los cambios."
         )

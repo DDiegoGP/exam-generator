@@ -627,10 +627,18 @@ hr { border-color: var(--border) !important; }
   box-shadow: 0 1px 2px rgba(16,24,40,.06), 0 8px 24px -12px rgba(16,24,40,.18); gap: 8px !important; }
 .st-key-rv_hoja [data-testid="stMarkdownContainer"] p, .st-key-rv_hoja [data-testid="stMarkdownContainer"] li { font-size: 16.5px; line-height: 1.6; color: var(--text); }
 .rv-en { font-weight: 600; }
-.rv-meta2 { font-size: 13px; color: var(--muted); line-height: 1.5; }
-.rv-meta2 span[title] { color: var(--text2); border-bottom: 1px dotted var(--border2); cursor: help; }
-.rv-meta2 .dif { font-size: 11px; } .rv-meta2 .dif-f { color: var(--ok); } .rv-meta2 .dif-m { color: var(--primary); } .rv-meta2 .dif-d { color: var(--err); }
-.rv-meta2 .id { font-family: var(--mono); font-size: 11.5px; margin-left: 10px; color: var(--faint); }
+.rv-meta2 { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13.5px; color: var(--text); }
+.rv-meta2 .p { background: var(--card); border: 1px solid var(--border2); border-radius: 999px; padding: 2px 11px; white-space: nowrap; }
+.rv-meta2 .p[title] { cursor: help; }
+.rv-meta2 .p.dif-f { background: var(--ok-bg); color: var(--ok); border-color: transparent; font-weight: 600; }
+.rv-meta2 .p.dif-m { background: var(--primary-soft); color: var(--primary); border-color: transparent; font-weight: 600; }
+.rv-meta2 .p.dif-d { background: var(--err-bg); color: var(--err); border-color: transparent; font-weight: 600; }
+.rv-meta2 .p.us { color: var(--text2); }
+.rv-meta2 .id { font-family: var(--mono); font-size: 11.5px; color: var(--muted); margin-left: 4px; }
+.rv-pdfl { font-size: 11.5px; color: var(--muted); border: 1px dashed var(--border2); border-radius: 6px; padding: 0 6px; margin-left: 6px; white-space: nowrap; }
+.rv-nota { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.rv-sinrub { background: var(--warn-bg); color: var(--warn); border-radius: 9px; padding: 10px 12px; font-size: 13.5px; }
+.st-key-rv_rubrica_t table { width: 100%; font-size: 14px; }
 /* lista de preguntas de la revisión */
 .st-key-rv_mapa { gap: 4px !important; }
 [class*="st-key-rvl_"] button { justify-content: flex-start; text-align: left; min-height: 0; padding: 5px 10px; border-radius: 8px;

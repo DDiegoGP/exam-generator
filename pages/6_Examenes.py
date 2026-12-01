@@ -618,9 +618,17 @@ def _revisar(eid: str):
                     st.markdown(f"<div class='rv-mod'>✎ {_ult}</div>", unsafe_allow_html=True)
                 st.markdown(f"<span class='rv-num'>{k + 1}</span> <span class='rv-en'>"
                             + _md(p.get("enunciado", "(la pregunta ya no está en la base de datos)")) + "</span>", unsafe_allow_html=True)
+                _lp = str((mt.get("ops_pdf") or {}).get(key, ""))
                 for j, o in enumerate(ops[:4]):
                     with st.container(key=f"rvop_{'ok' if j == corr else 'no'}_{j}"):
-                        st.markdown(f"<span class='rv-L'>{'abcd'[j]}</span> {_md(o)}", unsafe_allow_html=True)
+                        st.markdown(f"<span class='rv-L'>{'abcd'[j]}</span> {_md(o)}"
+                                    + (f" <span class='rv-pdfl' title='Letra de esta opción en el PDF (modelo A)'>en el PDF: {_lp[j].lower()})</span>"
+                                       if len(_lp) > j and _lp[j].lower() != "abcd"[j] else ""), unsafe_allow_html=True)
+                st.markdown("<div class='rv-nota'>" + (
+                    "Las letras son las del banco de preguntas (las propuestas se aplican sobre ellas). En el PDF las opciones "
+                    "van barajadas: cuando cambia, se indica su letra en el PDF." if _lp else
+                    "Las letras son las del banco de preguntas. En el PDF (modelo A) las opciones pueden ir en otro orden, "
+                    "porque los modelos las barajan.") + "</div>", unsafe_allow_html=True)
                 sol = str(p.get("solucion", "") or "").strip()
                 if sol and sol not in ("nan", "None"):
                     with st.expander("Solución desarrollada"):
@@ -633,7 +641,7 @@ def _revisar(eid: str):
                         f"<span>{DU.g(DU.puntos(q))} pt</span></div>", unsafe_allow_html=True)
             _ult = HI.ultima(q.get("banco_id"), mt.get("inicio", "")) if q.get("banco_id") else ""
             crit = DU.criterios_export(q) if q.get("criterios") else []
-            if crit:
+            if True:     # la rúbrica (o el aviso de que falta) siempre a la derecha
                 cq, cr = st.columns([1.75, 1], gap="medium")
             else:
                 cq, cr = st.container(), None
@@ -657,7 +665,12 @@ def _revisar(eid: str):
             if cr is not None:
                 with cr.container(key="rv_rubrica"):
                     st.markdown("<div class='dev-hd'>Rúbrica</div>", unsafe_allow_html=True)
-                    st.markdown("| Criterio | Puntos | ± |\n|---|---:|---:|\n" + "\n".join(
+                    if not crit:
+                        st.markdown("<div class='rv-sinrub'><b>Sin rúbrica</b><br>Esta pregunta no tiene criterios de corrección. "
+                                    "Puedes proponer una en las conversaciones («sobre la pregunta en general»).</div>",
+                                    unsafe_allow_html=True)
+                    else:
+                        st.markdown("| Criterio | Puntos | ± |\n|---|---:|---:|\n" + "\n".join(
                         f"| {_md(x['desc']).replace('|', '/').replace(chr(10), ' ')} | {DU.g(DU._f(x.get('pts'), 0))} "
                         f"| {DU.g(DU._f(x.get('incremento'), 0))} |" for x in crit)
                         + f"\n| **Total** | **{DU.g(sum(DU._f(x.get('pts'), 0) for x in crit))}** | |")
@@ -752,10 +765,10 @@ def _meta_html(p: dict, key: str) -> str:
         partes.append((obj, nombre_objetivo(obj)))
     d = str(p.get("dificultad", "")).strip()
     us = str(p.get("usada", "") or "").strip()[:10]
-    h = " · ".join(f"<span title='{_h.escape(tt)}'>{_h.escape(x)}</span>" for x, tt in partes)
+    h = "".join(f"<span class='p' title='{_h.escape(tt)}'>{_h.escape(x)}</span>" for x, tt in partes)
     if d:
-        h += f" · <span class='dif dif-{_dif_dk(d)}'>●</span> {_h.escape(d)}"
-    h += f" · {'usada ' + _fecha(us) if us not in ('', 'nan', 'None') else 'nunca usada'}"
+        h += f"<span class='p dif-{_dif_dk(d)}'>{_h.escape(d)}</span>"
+    h += f"<span class='p us'>{'usada ' + _fecha(us) if us not in ('', 'nan', 'None') else 'nunca usada'}</span>"
     return f"<div class='rv-meta2'>{h}<span class='id'>{_h.escape(key)}</span></div>"
 
 

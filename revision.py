@@ -177,6 +177,8 @@ def refrescar_examenes():
             df = pd.DataFrame(ws.get_all_records(numericise_ignore=["all"]))
             if not df.empty:
                 st.session_state.excel_dfs[A.SHEET_EXAMENES] = df
+                from app_utils import fijar_base_sync
+                fijar_base_sync(A.SHEET_EXAMENES, df)
     except Exception:
         pass
 

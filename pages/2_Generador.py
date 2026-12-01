@@ -1325,7 +1325,11 @@ def _rv_pdf(nombre: str, vuelta) -> bool:
     try:      # la revisión numera las preguntas como el PDF (los modelos barajan el orden)
         _mA = next((m for m in ef.get("_master") or [] if m.get("letra_version") == "A"), None) or (ef.get("_master") or [None])[0]
         if _mA:
-            RV.actualizar_meta(nombre, orden_pdf=[q.get("ID_Pregunta", "") for q in _mA["preguntas"]])
+            _ops = {}
+            for q in _mA["preguntas"]:      # letra en el PDF de cada opción del banco (las opciones se barajan)
+                fin, orig = list(q.get("opciones_finales") or []), list(q.get("opciones_list") or [])
+                _ops[q.get("ID_Pregunta", "")] = "".join("ABCD"[fin.index(o)] if o in fin and fin.index(o) < 4 else "?" for o in orig[:4])
+            RV.actualizar_meta(nombre, orden_pdf=[q.get("ID_Pregunta", "") for q in _mA["preguntas"]], ops_pdf=_ops)
     except Exception:
         pass
     ss["_rv_pdf_msg"] = ("ok", "PDF guardado en la base de datos: ya lo pueden ver los revisores.")
