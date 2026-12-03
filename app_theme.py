@@ -404,6 +404,20 @@ _BITACORA_CSS = """
 /* ── Lienzo ── */
 .stApp, [data-testid="stAppViewContainer"] { background: var(--bg) !important; }
 [data-testid="stHeader"] { background: transparent !important; }
+/* Mientras la app trabaja (guardar, cargar, generar…): aviso centrado y barra animada arriba */
+[data-testid="stStatusWidget"] { position: fixed !important; top: 12px; left: 50%; transform: translateX(-50%); z-index: 1000000;
+  display: flex; align-items: center; gap: 8px; background: #141a26; color: #fff; border-radius: 999px;
+  padding: 7px 18px 7px 12px; box-shadow: 0 8px 24px rgba(16,24,40,.28); pointer-events: none; }
+[data-testid="stStatusWidget"]::after { content: "Trabajando…"; font-weight: 600; font-size: 14.5px; color: #fff; letter-spacing: .01em; }
+[data-testid="stStatusWidget"] > div { display: none !important; }
+[data-testid="stStatusWidget"]::before { content: ""; width: 15px; height: 15px; border-radius: 50%; border: 2.5px solid rgba(255,255,255,.3);
+  border-top-color: #fff; animation: eg-spin .8s linear infinite; }
+@keyframes eg-spin { to { transform: rotate(360deg); } }
+[data-testid="stStatusWidget"] button, [data-testid="stStatusWidget"] label { display: none !important; }
+body:has([data-testid="stStatusWidget"]) .stApp::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: 4px;
+  z-index: 1000000; background: linear-gradient(90deg, transparent, #1d4a94, #4f80dd, transparent); background-size: 45% 100%;
+  background-repeat: no-repeat; animation: eg-busy 1.1s linear infinite; }
+@keyframes eg-busy { from { background-position: -45% 0; } to { background-position: 145% 0; } }
 [data-testid="stMainBlockContainer"] { padding-top: 1.6rem !important; padding-bottom: 3rem !important; }
 [data-testid="stSidebar"] { background: var(--card) !important; }
 h1, h2, h3, h4, h5 { letter-spacing: -0.01em; }

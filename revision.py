@@ -24,7 +24,7 @@ SHEET = "Rev_Comentarios"
 COLS = ["ID_Examen", "Vuelta", "ID_Hilo", "ID_Msg", "Padre", "Tipo", "Pregunta", "Sobre", "Texto",
         "Autor", "Nombre", "Fecha", "Valor"]
 RESOLUCIONES = ["Aplicado", "Se mantiene", "Descartado"]
-TTL = 8          # segundos entre lecturas de Google
+TTL = 45         # segundos entre lecturas de Google («Actualizar» lee al momento)
 
 
 # ── identidad ─────────────────────────────────────────────────────────────────
@@ -48,6 +48,35 @@ def color(email: str) -> str:
 
 
 # ── almacenamiento ────────────────────────────────────────────────────────────
+def rerun():
+    """Dentro de un fragmento recarga solo el fragmento (mucho más rápido); fuera, la página."""
+    try:
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+        ctx = get_script_run_ctx()
+        frag = bool(ctx and ctx.current_fragment_id and ctx.fragment_ids_this_run)   # solo en recargas del fragmento
+    except Exception:
+        frag = False
+    st.rerun(scope="fragment") if frag else st.rerun()
+
+
+def _libro():
+    """El Google Sheet abierto (se reutiliza en la sesión: abrirlo cuesta una llamada a Google)."""
+    ss = st.session_state
+    sid, tok = ss.get("_gsheets_id"), ss.get("google_token")
+    if not sid or not tok:
+        return None
+    c = ss.get("_gs_libro")
+    if c and c[0] == sid and c[1] == tok.get("access_token"):
+        return c[2]
+    import gspread
+    from google.oauth2.credentials import Credentials
+    gc = gspread.authorize(Credentials(token=tok.get("access_token"),
+                                       scopes=["https://www.googleapis.com/auth/spreadsheets"]))
+    sh = gc.open_by_key(sid)
+    ss["_gs_libro"] = (sid, tok.get("access_token"), sh)
+    return sh
+
+
 def _ws(crear: bool = True, hoja: str = SHEET, cols: list = COLS):
     """Hoja de Google (gspread) o None si la base de datos no es un Google Sheet (False si no existe y crear=False)."""
     ss = st.session_state
@@ -55,10 +84,7 @@ def _ws(crear: bool = True, hoja: str = SHEET, cols: list = COLS):
     if not sid or not tok:
         return None
     import gspread
-    from google.oauth2.credentials import Credentials
-    gc = gspread.authorize(Credentials(token=tok.get("access_token"),
-                                       scopes=["https://www.googleapis.com/auth/spreadsheets"]))
-    sh = gc.open_by_key(sid)
+    sh = _libro()
     try:
         return sh.worksheet(hoja)
     except gspread.exceptions.WorksheetNotFound:
@@ -95,8 +121,8 @@ def leer(forzar: bool = False) -> pd.DataFrame:
     return df
 
 
-def agregar(filas: list):
-    """Añade eventos (dicts) sin reescribir nada."""
+def agregar(filas: list, segundo_plano: bool = False):
+    """Añade eventos (dicts) sin reescribir nada. `segundo_plano`: en Google se escribe sin esperar (p. ej. «visto»)."""
     ss = st.session_state
     ahora = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     rows = []
@@ -109,8 +135,21 @@ def agregar(filas: list):
         f = {**{k: "" for k in COLS}, "Autor": yo(), "Nombre": mi_nombre(), "Fecha": ahora,
              "ID_Msg": uuid.uuid4().hex[:10], **f}
         rows.append([str(f.get(k, "")) for k in COLS])
-    ws = _ws()
-    if ws:
+    ws = _ws() if not segundo_plano or not ss.get("_gsheets_id") else None
+    if segundo_plano and ss.get("_gsheets_id") and ss.get("google_token"):
+        import threading
+        sid, tok = ss["_gsheets_id"], ss["google_token"].get("access_token")
+
+        def _escribe():
+            try:
+                import gspread
+                from google.oauth2.credentials import Credentials
+                gc = gspread.authorize(Credentials(token=tok, scopes=["https://www.googleapis.com/auth/spreadsheets"]))
+                gc.open_by_key(sid).worksheet(SHEET).append_rows(rows, value_input_option="RAW")
+            except Exception:
+                pass
+        threading.Thread(target=_escribe, daemon=True).start()
+    elif ws:
         ws.append_rows(rows, value_input_option="RAW")
     else:       # Excel local o subido: en memoria (y en disco si es local)
         dfs = ss.excel_dfs
@@ -407,7 +446,7 @@ def ui_pendientes(k: str, ir_a_examenes: bool = False):
                 st.session_state["_rev_abrir"] = r["ID_Examen"]
                 if ir_a_examenes:
                     st.switch_page("pages/6_Examenes.py")
-                st.rerun()
+                rerun()
 
 
 def ui_barra(col, pend: list):
@@ -445,7 +484,7 @@ def marcar_visto(id_examen: str, pregunta: str):
     if pregunta not in hechas:
         hechas.add(pregunta)
         try:
-            agregar([{"ID_Examen": id_examen, "Tipo": "visto", "Pregunta": pregunta}])
+            agregar([{"ID_Examen": id_examen, "Tipo": "visto", "Pregunta": pregunta}], segundo_plano=True)
         except Exception:
             pass
 
@@ -566,11 +605,11 @@ def ui_hilos(id_examen: str, pregunta: str, opciones_sobre: dict, es_autor: bool
                     if st.button("✓ De acuerdo", key=f"rv_si_{k}_{m['ID_Msg']}", type="primary" if mi == "+" else "tertiary"):
                         agregar([{"ID_Examen": id_examen, "ID_Hilo": h["id"], "Padre": m["ID_Msg"], "Tipo": "voto",
                                   "Pregunta": pregunta, "Valor": "" if mi == "+" else "+"}])
-                        st.rerun()
+                        rerun()
                     if st.button("✗ En contra", key=f"rv_no_{k}_{m['ID_Msg']}", type="primary" if mi == "-" else "tertiary"):
                         agregar([{"ID_Examen": id_examen, "ID_Hilo": h["id"], "Padre": m["ID_Msg"], "Tipo": "voto",
                                   "Pregunta": pregunta, "Valor": "" if mi == "-" else "-"}])
-                        st.rerun()
+                        rerun()
             if cerrado:
                 nota = str(h["cierre"].get("Texto", "")).strip()
                 st.markdown(f"<div class='rv-cierre'>✓ {h['cierre']['Nombre']} la cerró: <b>{h['cierre']['Valor']}</b>"
@@ -582,11 +621,11 @@ def ui_hilos(id_examen: str, pregunta: str, opciones_sobre: dict, es_autor: bool
                         agregar([{"ID_Examen": id_examen, "ID_Hilo": h["id"], "Padre": h["id"], "Tipo": "respuesta",
                                   "Pregunta": pregunta, "Sobre": h["sobre"], "Texto": t.strip()}])
                         st.session_state.pop(f"rv_rt_{k}_{h['id']}", None)
-                        st.rerun()
+                        rerun()
                 if cerrado:
                     if st.button("Reabrir", key=f"rv_ra_{k}_{h['id']}", type="tertiary"):
                         agregar([{"ID_Examen": id_examen, "ID_Hilo": h["id"], "Tipo": "reabrir", "Pregunta": pregunta}])
-                        st.rerun()
+                        rerun()
                 if not cerrado and es_autor and h["prop"]:
                     puede = aplicar is not None or (h["prop"].get("p") in ("texto", "correcta") and (datos or {}).get("_tipo", "T") == "T")
                     if puede and st.button("Aplicar la propuesta", type="primary", key=f"rv_ap_{k}_{h['id']}",
@@ -595,7 +634,7 @@ def ui_hilos(id_examen: str, pregunta: str, opciones_sobre: dict, es_autor: bool
                         if ok:
                             agregar([{"ID_Examen": id_examen, "ID_Hilo": h["id"], "Tipo": "cierre", "Pregunta": pregunta,
                                       "Valor": "Aplicado", "Texto": "propuesta aplicada"}])
-                            st.rerun()
+                            rerun()
                         else:
                             st.warning("No se ha podido aplicar la propuesta (¿la pregunta ya no está en el examen o en la base de datos?).")
                     elif not puede:
@@ -608,7 +647,7 @@ def ui_hilos(id_examen: str, pregunta: str, opciones_sobre: dict, es_autor: bool
                         if st.button("Cerrar", type="primary", key=f"rv_cc_{k}_{h['id']}"):
                             agregar([{"ID_Examen": id_examen, "ID_Hilo": h["id"], "Tipo": "cierre", "Pregunta": pregunta,
                                       "Valor": res, "Texto": nota.strip()}])
-                            st.rerun()
+                            rerun()
     if nuevo:
         prop_ops = proponibles(datos, opciones_sobre)
         with st.expander("＋ Comentar" + (" o proponer un cambio" if prop_ops else ""), expanded=not hs), \
@@ -626,7 +665,7 @@ def ui_hilos(id_examen: str, pregunta: str, opciones_sobre: dict, es_autor: bool
                     agregar([{"ID_Examen": id_examen, "ID_Hilo": "h" + uuid.uuid4().hex[:9], "Tipo": "comentario",
                               "Pregunta": pregunta, "Sobre": sobre, "Texto": t.strip()}])
                     st.session_state.pop(f"rv_nt_{k}", None)
-                    st.rerun()
+                    rerun()
             else:
                 sobre = st.selectbox("Qué cambiarías", list(prop_ops), format_func=prop_ops.get, key=f"rv_ps_{k}")
                 antes = valor_actual(datos, sobre)
@@ -666,7 +705,7 @@ def ui_hilos(id_examen: str, pregunta: str, opciones_sobre: dict, es_autor: bool
                               "Valor": json.dumps(prop, ensure_ascii=False)}])
                     for x in (f"rv_pm_{k}", f"rv_pt_{k}_{sobre}"):
                         st.session_state.pop(x, None)
-                    st.rerun()
+                    rerun()
     return len(hs)
 
 

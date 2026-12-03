@@ -510,6 +510,17 @@ def _pendientes_revision():
     RV.ui_pendientes("ex")
 
 
+def _rr():
+    import revision as _RV
+    _RV.rerun()
+
+
+@st.fragment
+def _revisar_frag(eid: str):
+    """La revisión se recarga sola (sin rehacer la barra superior ni el panel lateral) al moverse por ella."""
+    _revisar(eid)
+
+
 def _revisar(eid: str):
     """Pantalla de revisión de un compañero: mapa de preguntas, la pregunta elegida y sus conversaciones."""
     import revision as RV
@@ -567,7 +578,7 @@ def _revisar(eid: str):
         if h3.button("Actualizar", key="rv_act", use_container_width=True, help="Ver los comentarios nuevos de los demás"):
             RV.leer(forzar=True)
             RV.refrescar_examenes()
-            st.rerun()
+            _rr()
         if con_vb and not es_autor and row.get("Estado") == "En revisión":
             v1, v2 = st.columns([3.2, 1.9], vertical_alignment="center")
             v1.markdown("<div class='devq-s'>" + {
@@ -578,9 +589,9 @@ def _revisar(eid: str):
                 unsafe_allow_html=True)
             if mi_vb == "si":
                 if v2.button("Retirar mi visto bueno", key="rv_vb_no", use_container_width=True):
-                    RV.dar_vb(eid, False); st.rerun()
+                    RV.dar_vb(eid, False); _rr()
             elif v2.button("Doy el visto bueno", type="primary", key="rv_vb_si", use_container_width=True):
-                RV.dar_vb(eid, True); st.rerun()
+                RV.dar_vb(eid, True); _rr()
     if vuelta > 1 and mt.get("cambios"):
         with st.expander(f"Qué ha cambiado en la vuelta {vuelta} · {len(mt['cambios'])}", expanded=not _ss.get(f"rv_solo_{eid}")):
             st.markdown("<div class='rv-camb'>" + "".join(f"<div>· {x['txt']}</div>" for x in mt["cambios"]) + "</div>",
@@ -598,15 +609,15 @@ def _revisar(eid: str):
             _mapa(claves, sel_k, dev, ev, es_autor)
     else:
         if st.button("Mostrar la lista de preguntas", key="rv_mapa_show", type="tertiary", icon=":material/left_panel_open:"):
-            _ss["rv_mapa_on"] = True; st.rerun()
+            _ss["rv_mapa_on"] = True; _rr()
     with col_q.container(border=True, key="rv_preg"):
         pos = [x[2] for x in claves].index(_ss[sel_k])
         t_, k, key = claves[pos]
         n1, n2, n3 = st.columns([0.5, 4, 0.5], vertical_alignment="center")
         if n1.button("‹", key="rv_prev", disabled=pos == 0, use_container_width=True):
-            _ss[sel_k] = claves[pos - 1][2]; st.rerun()
+            _ss[sel_k] = claves[pos - 1][2]; _rr()
         if n3.button("›", key="rv_next", disabled=pos == len(claves) - 1, use_container_width=True):
-            _ss[sel_k] = claves[pos + 1][2]; st.rerun()
+            _ss[sel_k] = claves[pos + 1][2]; _rr()
         if t_ == "T":
             p = dict(_bank.get(key, {})); p["ID_Pregunta"] = key
             ops = p.get("opciones_list") or []
@@ -746,11 +757,11 @@ def _mapa(claves, sel_k, dev, ev, es_autor: bool):
         with st.container(key=f"rvl_{col}_{'s' if on else 'n'}_{t_}{k}"):
             if st.button(lab + (f" 💬 {e['n']}" if e["n"] else "") + (" ✓" if visto else ""), key=f"rvlb_{t_}{k}",
                          use_container_width=True, help=(info or "Sin comentarios") + (" · ya la has visto" if visto else "")):
-                _ss[sel_k] = key; st.rerun()
+                _ss[sel_k] = key; _rr()
     st.caption("Rojo: propuestas por resolver · naranja: conversaciones abiertas · verde: todo cerrado · gris: sin comentarios.")
     if st.button("Ocultar la lista", key="rv_mapa_hide", type="tertiary", icon=":material/left_panel_close:",
                  help="La pregunta pasa a ocupar todo el ancho"):
-        _ss["rv_mapa_on"] = False; st.rerun()
+        _ss["rv_mapa_on"] = False; _rr()
 
 
 def _meta_html(p: dict, key: str) -> str:
@@ -984,7 +995,7 @@ def _manual():
 # ══════════════════════════════════════════════════════════════════════════════
 paso = _ss.get("imp_paso")
 if _ss.get("_rev_abrir"):
-    _revisar(_ss["_rev_abrir"])
+    _revisar_frag(_ss["_rev_abrir"])
 elif paso == 2 and _ss.get("imp_res"):
     _imp_paso2(_ss["imp_res"])
 elif paso == 3 and _ss.get("imp_res"):

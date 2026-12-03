@@ -1,6 +1,10 @@
 [server]
 maxUploadSize = 50
 
+[runner]
+# Sin «magic»: no se usa y obliga a reescribir el código de cada página al cargarla (~2 s en el Generador)
+magicEnabled = false
+
 [client]
 # La navegación entre páginas se dibuja arriba (app_theme.render_topbar)
 showSidebarNavigation = false

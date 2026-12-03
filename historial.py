@@ -16,7 +16,7 @@ SHEET = "Hist_Preguntas"
 COLS = ["Fecha", "Usuario", "Nombre", "ID_Pregunta", "Hoja", "Accion", "Campo", "Antes", "Despues", "Origen"]
 META = ["Creada por", "Modificada por", "Modificada el"]
 DEV_SHEET = "Desarrollo"
-TTL = 20
+TTL = 120
 _MAX = 4000            # caracteres por celda guardados (antes / después)
 
 
