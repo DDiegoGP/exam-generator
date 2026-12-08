@@ -547,6 +547,10 @@ def connect_db_from_gsheets(token: dict, spreadsheet_url: str) -> tuple:
         return True, f"Conectado: {sh.title} · {len(df)} preguntas en {n_blq} hoja(s)"
     except Exception as e:
         # la conexión anterior (si había) sigue siendo válida: no se marca como desconectada
+        if "not supported for this document" in str(e) or "FAILED_PRECONDITION" in str(e):
+            return False, ("Ese archivo es un Excel (.xlsx) subido a Google Drive, no una hoja de Google. Ábrelo en Drive y "
+                           "usa «Archivo › Guardar como Hojas de cálculo de Google»; después conecta la copia nueva "
+                           "(la que ya no lleva la etiqueta .XLSX) y compártela con tus compañeros.")
         return False, f"No se ha podido abrir la hoja de Google: {e}"
 
 
