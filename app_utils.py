@@ -1621,6 +1621,7 @@ def _vista_formulas(html: str, height: int = 240):
 
 def _editor_bitacora(pid: str, row: dict, extra=None):
     """Editor en 4 pestañas (Pregunta · Solución · Clasificación · Notas y datos) con un solo «Guardar»."""
+    _kp = re.sub(r"\W", "", str(pid))   # campos propios de cada pregunta (si no, la ventana muestra la anterior)
     bloques_list = st.session_state.bloques or []
     ss = st.session_state
     st.caption(f"{pid} · {nombre_bloque(str(row.get('bloque', '')))} · {nombre_tema(str(row.get('Tema', '')))}")
@@ -1632,14 +1633,14 @@ def _editor_bitacora(pid: str, row: dict, extra=None):
             _HI.ui_pregunta(pid, "ed")
 
         with t_p:
-            ed_enun = st.text_area("Enunciado", value=_txt(row.get("enunciado")), height=90, key="dlg_enun")
+            ed_enun = st.text_area("Enunciado", value=_txt(row.get("enunciado")), height=90, key=f"dlg_enun_{_kp}_{_kp}")
             ops_orig = list(row.get("opciones_list", []) or []) + ["", "", "", ""]
             corr_cur = _txt(row.get("letra_correcta")).upper() or "A"
-            ed_corr = st.radio("Respuesta correcta", ["A", "B", "C", "D"], horizontal=True, key="dlg_corr",
+            ed_corr = st.radio("Respuesta correcta", ["A", "B", "C", "D"], horizontal=True, key=f"dlg_corr_{_kp}_{_kp}",
                                index=["A", "B", "C", "D"].index(corr_cur) if corr_cur in "ABCD" else 0)
             ed_ops = []
             for li, ll in enumerate(["A", "B", "C", "D"]):
-                ed_ops.append(st.text_input(f"Opción {ll}", value=_txt(ops_orig[li]), key=f"dlg_op{ll}"))
+                ed_ops.append(st.text_input(f"Opción {ll}", value=_txt(ops_orig[li]), key=f"dlg_op{ll}_{_kp}"))
 
         with t_s:
             sk = f"dlg_sol_{pid}"
@@ -1649,7 +1650,7 @@ def _editor_bitacora(pid: str, row: dict, extra=None):
                         unsafe_allow_html=True)
             pc = st.columns(3)
             for i, (nom, tpl) in enumerate(_PLANTILLAS_SOL.items()):
-                if pc[i].button(nom, key=f"dlg_tpl_{i}", use_container_width=True):
+                if pc[i].button(nom, key=f"dlg_tpl_{i}_{_kp}", use_container_width=True):
                     ss[sk] = tpl.replace("{c}", ed_corr)
             ed_sol = st.text_area("Solución — LaTeX: $...$ en línea · $$...$$ en bloque", key=sk, height=230)
             if not ed_sol.strip():
@@ -1658,16 +1659,16 @@ def _editor_bitacora(pid: str, row: dict, extra=None):
         with t_c:
             c1, c2 = st.columns(2)
             blq_idx = bloques_list.index(row["bloque"]) if row.get("bloque") in bloques_list else 0
-            ed_blq = c1.selectbox("Bloque", bloques_list, index=blq_idx, key="dlg_bloque", format_func=nombre_bloque,
+            ed_blq = c1.selectbox("Bloque", bloques_list, index=blq_idx, key=f"dlg_bloque_{_kp}_{_kp}", format_func=nombre_bloque,
                                   disabled=True, help="La pregunta se guarda en la hoja de su bloque.")
             temas_d = temas_de_bloque(ed_blq) or [str(i) for i in range(1, 51)]
             tem_cur = str(row.get("Tema", "1"))
             ed_tema = c2.selectbox("Tema", temas_d, index=temas_d.index(tem_cur) if tem_cur in temas_d else 0,
-                                   key="dlg_tema", format_func=nombre_tema)
+                                   key=f"dlg_tema_{_kp}_{_kp}", format_func=nombre_tema)
             dif_opts = ["Facil", "Media", "Dificil"]
             dif_cur = _txt(row.get("dificultad")).capitalize() or "Media"
             with st.container(key="seg_dlg_dif"):
-                ed_dif = st.radio("Dificultad", dif_opts, horizontal=True, key="dlg_dif",
+                ed_dif = st.radio("Dificultad", dif_opts, horizontal=True, key=f"dlg_dif_{_kp}_{_kp}",
                                   index=dif_opts.index(dif_cur) if dif_cur in dif_opts else 1,
                                   format_func=lambda o: {"Facil": "Fácil", "Dificil": "Difícil"}.get(o, o))
             _obj_opts = [""] + objetivos_de_tema(ed_blq, str(ed_tema))
@@ -1675,9 +1676,9 @@ def _editor_bitacora(pid: str, row: dict, extra=None):
             if _obj_cur and _obj_cur not in _obj_opts:
                 _obj_opts.append(_obj_cur)
             ed_obj = st.selectbox("Objetivo docente", _obj_opts,
-                                  index=_obj_opts.index(_obj_cur) if _obj_cur in _obj_opts else 0, key="dlg_obj",
+                                  index=_obj_opts.index(_obj_cur) if _obj_cur in _obj_opts else 0, key=f"dlg_obj_{_kp}_{_kp}",
                                   format_func=lambda x: "— Sin objetivo —" if x == "" else nombre_objetivo(x))
-            ed_com = st.text_input("Etiqueta", value=_txt(row.get("comentario")), key="dlg_com",
+            ed_com = st.text_input("Etiqueta", value=_txt(row.get("comentario")), key=f"dlg_com_{_kp}_{_kp}",
                                    placeholder="ej: CLASE, EXAMEN_2023...")
 
         with t_n:
@@ -1688,12 +1689,12 @@ def _editor_bitacora(pid: str, row: dict, extra=None):
                     _usada_val = datetime.datetime.strptime(_usada_raw[:10], "%Y-%m-%d").date()
                 except Exception:
                     pass
-            if st.checkbox("Pregunta ya usada", value=(_usada_val is not None), key="dlg_tiene_usada"):
+            if st.checkbox("Pregunta ya usada", value=(_usada_val is not None), key=f"dlg_tiene_usada_{_kp}_{_kp}"):
                 ed_usada = st.date_input("Fecha de uso", value=_usada_val or datetime.date.today(),
-                                         key="dlg_usada").strftime("%Y-%m-%d")
+                                         key=f"dlg_usada_{_kp}_{_kp}").strftime("%Y-%m-%d")
             else:
                 ed_usada = ""
-            ed_notas = st.text_area("Notas", value=_txt(row.get("notas")), height=80, key="dlg_notas")
+            ed_notas = st.text_area("Notas", value=_txt(row.get("notas")), height=80, key=f"dlg_notas_{_kp}_{_kp}")
             _datos_df = lib.get_datos_df(ss.get("excel_dfs", {}))
             _cur = [x.strip() for x in _txt(row.get("datos")).split(",") if x.strip()]
             sel_ids = []
@@ -1733,7 +1734,7 @@ def _editor_bitacora(pid: str, row: dict, extra=None):
     if extra is not None:
         with sc3:
             extra(pid, row)
-    if sc1.button("Guardar cambios", type="primary", use_container_width=True, key="dlg_save"):
+    if sc1.button("Guardar cambios", type="primary", use_container_width=True, key=f"dlg_save_{_kp}_{_kp}"):
         datos = {
             "bloque": ed_blq, "tema": ed_tema, "enunciado": ed_enun.strip(), "opciones": ed_ops,
             "correcta": ed_corr, "dificultad": ed_dif, "usada": ed_usada, "notas": ed_notas.strip(),
@@ -1750,7 +1751,7 @@ def _editor_bitacora(pid: str, row: dict, extra=None):
             st.rerun()
         else:
             st.error(f"❌ {msg}")
-    if sc2.button("Cancelar", use_container_width=True, key="dlg_cancel"):
+    if sc2.button("Cancelar", use_container_width=True, key=f"dlg_cancel_{_kp}_{_kp}"):
         ss.pop(sk, None)
         st.rerun()
 
@@ -1760,6 +1761,7 @@ def _editor_bitacora(pid: str, row: dict, extra=None):
 def _dialog_editar_pregunta(pid: str, row: dict, extra=None):
     """Modal de edición de una pregunta. Llama a st.rerun() para cerrar.
     `extra(pid, row)`: botones adicionales junto a «Guardar» (p. ej. Duplicar / Eliminar en el Gestor)."""
+    _kp = re.sub(r"\W", "", str(pid))   # campos propios de cada pregunta (si no, la ventana muestra la anterior)
     if get_estilo() == "bitacora":
         _editor_bitacora(pid, row, extra)
         return
@@ -1772,42 +1774,42 @@ def _dialog_editar_pregunta(pid: str, row: dict, extra=None):
 
     with dc1:
         blq_idx = bloques_list.index(row["bloque"]) if row["bloque"] in bloques_list else 0
-        ed_blq  = st.selectbox("Bloque", bloques_list, index=blq_idx, key="dlg_bloque")
+        ed_blq  = st.selectbox("Bloque", bloques_list, index=blq_idx, key=f"dlg_bloque_{_kp}_{_kp}")
         temas_d = temas_de_bloque(ed_blq) or [str(i) for i in range(1, 51)]
         tem_cur = str(row.get("Tema", "1"))
         tem_idx = temas_d.index(tem_cur) if tem_cur in temas_d else 0
-        ed_tema = st.selectbox("Tema", temas_d, index=tem_idx, key="dlg_tema",
+        ed_tema = st.selectbox("Tema", temas_d, index=tem_idx, key=f"dlg_tema_{_kp}_{_kp}",
                                format_func=nombre_tema)
 
         dif_opts = ["Facil", "Media", "Dificil"]
         dif_cur  = str(row.get("dificultad", "Media")).capitalize()
         dif_idx  = dif_opts.index(dif_cur) if dif_cur in dif_opts else 1
-        ed_dif   = st.selectbox("Dificultad", dif_opts, index=dif_idx, key="dlg_dif")
+        ed_dif   = st.selectbox("Dificultad", dif_opts, index=dif_idx, key=f"dlg_dif_{_kp}_{_kp}")
 
         corr_opts = ["A", "B", "C", "D"]
         corr_cur  = str(row.get("letra_correcta", "A")).upper()
         corr_idx  = corr_opts.index(corr_cur) if corr_cur in corr_opts else 0
-        ed_corr   = st.selectbox("Respuesta correcta", corr_opts, index=corr_idx, key="dlg_corr")
+        ed_corr   = st.selectbox("Respuesta correcta", corr_opts, index=corr_idx, key=f"dlg_corr_{_kp}_{_kp}")
 
         _usada_raw = str(row.get("usada", "") or "").strip()
         _usada_val = None
         if _usada_raw and _usada_raw not in ('nan', 'NaT', 'None'):
             try: _usada_val = datetime.datetime.strptime(_usada_raw[:10], "%Y-%m-%d").date()
             except Exception: pass
-        ed_tiene_fecha = st.checkbox("Pregunta ya usada", value=(_usada_val is not None), key="dlg_tiene_usada")
+        ed_tiene_fecha = st.checkbox("Pregunta ya usada", value=(_usada_val is not None), key=f"dlg_tiene_usada_{_kp}_{_kp}")
         if ed_tiene_fecha:
-            ed_usada_date = st.date_input("Fecha de uso", value=_usada_val or datetime.date.today(), key="dlg_usada")
+            ed_usada_date = st.date_input("Fecha de uso", value=_usada_val or datetime.date.today(), key=f"dlg_usada_{_kp}_{_kp}")
             ed_usada = ed_usada_date.strftime("%Y-%m-%d")
         else:
             ed_usada = ""
         ed_notas = st.text_area("Notas", value=str(row.get("notas", "") or ""),
-                                 height=70, key="dlg_notas")
+                                 height=70, key=f"dlg_notas_{_kp}_{_kp}")
         ed_com = st.text_input("Etiqueta", value=str(row.get("comentario", "") or ""),
-                               key="dlg_com", placeholder="ej: CLASE, EXAMEN_2023...")
+                               key=f"dlg_com_{_kp}_{_kp}", placeholder="ej: CLASE, EXAMEN_2023...")
         _obj_opts = [""] + objetivos_de_tema(row.get("bloque", ""), str(row.get("Tema", "")))
         _obj_cur  = str(row.get("objetivo", "") or "")
         _obj_idx  = _obj_opts.index(_obj_cur) if _obj_cur in _obj_opts else 0
-        ed_obj = st.selectbox("Objetivo docente", _obj_opts, index=_obj_idx, key="dlg_obj",
+        ed_obj = st.selectbox("Objetivo docente", _obj_opts, index=_obj_idx, key=f"dlg_obj_{_kp}_{_kp}",
                               format_func=lambda x: "— Sin objetivo —" if x == "" else nombre_objetivo(x))
 
         _datos_df_dlg = lib.get_datos_df(st.session_state.get("excel_dfs", {}))
@@ -1837,17 +1839,17 @@ def _dialog_editar_pregunta(pid: str, row: dict, extra=None):
 
     with dc2:
         ed_enun = st.text_area("Enunciado", value=str(row.get("enunciado", "")),
-                                height=120, key="dlg_enun")
+                                height=120, key=f"dlg_enun_{_kp}_{_kp}")
         ops_orig = row.get("opciones_list", []) or ["", "", "", ""]
         ed_ops = []
         for li, ll in enumerate(["A", "B", "C", "D"]):
             v = ops_orig[li] if li < len(ops_orig) else ""
-            ed_ops.append(st.text_input(f"Opción {ll}", value=v, key=f"dlg_op{ll}"))
+            ed_ops.append(st.text_input(f"Opción {ll}", value=v, key=f"dlg_op{ll}_{_kp}"))
 
     st.markdown("---")
     sc1, sc2, sc3 = st.columns([2, 2, 1])
 
-    if sc1.button("💾 Guardar cambios", type="primary", use_container_width=True, key="dlg_save"):
+    if sc1.button("💾 Guardar cambios", type="primary", use_container_width=True, key=f"dlg_save_{_kp}_{_kp}"):
         datos = {
             "bloque":     ed_blq,
             "tema":       ed_tema,
@@ -1874,7 +1876,7 @@ def _dialog_editar_pregunta(pid: str, row: dict, extra=None):
         else:
             st.error(f"❌ {msg}")
 
-    if sc3.button("✖ Cancelar", use_container_width=True, key="dlg_cancel"):
+    if sc3.button("✖ Cancelar", use_container_width=True, key=f"dlg_cancel_{_kp}_{_kp}"):
         st.rerun()
 
 

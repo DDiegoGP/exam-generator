@@ -116,21 +116,21 @@ def _dialog_editar_staging():
     dc1, dc2 = st.columns([1, 2])
     with dc1:
         blq_idx = bloques_list.index(q.get("bloque", "")) if q.get("bloque", "") in bloques_list else 0
-        ed_blq  = st.selectbox("Bloque", bloques_list, index=blq_idx, key="stg_dlg_bloque")
+        ed_blq  = st.selectbox("Bloque", bloques_list, index=blq_idx, key=f"stg_dlg_bloque_{idx}_{idx}")
         temas_d = temas_de_bloque(ed_blq) or [str(i) for i in range(1, 51)]
         tem_cur = str(q.get("tema", "1"))
         tem_idx = temas_d.index(tem_cur) if tem_cur in temas_d else 0
-        ed_tema = st.selectbox("Tema", temas_d, index=tem_idx, key="stg_dlg_tema",
+        ed_tema = st.selectbox("Tema", temas_d, index=tem_idx, key=f"stg_dlg_tema_{idx}_{idx}",
                                format_func=nombre_tema)
         dif_opts = ["Facil", "Media", "Dificil"]
         dif_cur  = str(q.get("dificultad", "Media")).capitalize()
         dif_idx  = dif_opts.index(dif_cur) if dif_cur in dif_opts else 1
-        ed_dif   = st.selectbox("Dificultad", dif_opts, index=dif_idx, key="stg_dlg_dif")
+        ed_dif   = st.selectbox("Dificultad", dif_opts, index=dif_idx, key=f"stg_dlg_dif_{idx}_{idx}")
         corr_opts = ["A", "B", "C", "D"]
         corr_cur  = str(q.get("letra_correcta", "A")).upper()
         corr_idx  = corr_opts.index(corr_cur) if corr_cur in corr_opts else 0
         ed_corr   = st.radio("Respuesta correcta", corr_opts, index=corr_idx,
-                             horizontal=True, key="stg_dlg_corr")
+                             horizontal=True, key=f"stg_dlg_corr_{idx}_{idx}")
 
         import datetime as _dt
         _usada_raw = str(q.get("usada", "") or "").strip()
@@ -138,31 +138,31 @@ def _dialog_editar_staging():
         if _usada_raw and _usada_raw not in ('nan', 'NaT', 'None'):
             try: _usada_val = _dt.datetime.strptime(_usada_raw[:10], "%Y-%m-%d").date()
             except Exception: pass
-        ed_tiene_fecha = st.checkbox("Pregunta ya usada", value=(_usada_val is not None), key="stg_dlg_tiene_usada")
+        ed_tiene_fecha = st.checkbox("Pregunta ya usada", value=(_usada_val is not None), key=f"stg_dlg_tiene_usada_{idx}_{idx}")
         if ed_tiene_fecha:
-            ed_usada_date = st.date_input("Fecha de uso", value=_usada_val or _dt.date.today(), key="stg_dlg_usada")
+            ed_usada_date = st.date_input("Fecha de uso", value=_usada_val or _dt.date.today(), key=f"stg_dlg_usada_{idx}_{idx}")
             ed_usada = ed_usada_date.strftime("%Y-%m-%d")
         else:
             ed_usada = ""
         ed_com = st.text_input("Etiqueta", value=str(q.get("comentario", "") or ""),
-                               key="stg_dlg_com", placeholder="ej: CLASE, EXAMEN_2023...")
+                               key=f"stg_dlg_com_{idx}_{idx}", placeholder="ej: CLASE, EXAMEN_2023...")
         _obj_stg_opts = [""] + objetivos_de_tema(q.get("bloque", ed_blq), str(ed_tema))
         _obj_stg_cur  = str(q.get("objetivo", "") or "")
         _obj_stg_idx  = _obj_stg_opts.index(_obj_stg_cur) if _obj_stg_cur in _obj_stg_opts else 0
         ed_obj_stg = st.selectbox("Objetivo", _obj_stg_opts, index=_obj_stg_idx,
-                                  key="stg_dlg_obj",
+                                  key=f"stg_dlg_obj_{idx}_{idx}",
                                   format_func=lambda x: "— Sin objetivo —" if x == "" else nombre_objetivo(x))
 
     with dc2:
         ed_enun  = st.text_area("Enunciado", value=str(q.get("enunciado", "")),
-                                height=130, key="stg_dlg_enun")
+                                height=130, key=f"stg_dlg_enun_{idx}_{idx}")
         st.markdown("**Opciones** (la correcta marcada con ✓):")
         ops_orig = q.get("opciones_list", ["", "", "", ""])
         ed_ops   = []
         for li, ll in enumerate(["A", "B", "C", "D"]):
             v     = ops_orig[li] if li < len(ops_orig) else ""
             label = f"Opción {ll} ✓" if ll == ed_corr else f"Opción {ll}"
-            ed_ops.append(st.text_input(label, value=v, key=f"stg_dlg_op{ll}"))
+            ed_ops.append(st.text_input(label, value=v, key=f"stg_dlg_op{ll}_{idx}"))
 
     warns = q.get("_warnings", [])
     if warns:
@@ -170,7 +170,7 @@ def _dialog_editar_staging():
 
     st.markdown("---")
     sc1, sc2 = st.columns(2)
-    if sc1.button("💾 Guardar", type="primary", use_container_width=True, key="stg_dlg_save"):
+    if sc1.button("💾 Guardar", type="primary", use_container_width=True, key=f"stg_dlg_save_{idx}_{idx}"):
         staging[idx] = {**q,
             "enunciado": ed_enun.strip(), "opciones_list": ed_ops,
             "letra_correcta": ed_corr, "bloque": ed_blq,
@@ -181,7 +181,7 @@ def _dialog_editar_staging():
         st.session_state.import_staging = staging
         st.session_state["_staging_edit_idx"] = None
         st.rerun()
-    if sc2.button("✖ Cancelar", use_container_width=True, key="stg_dlg_cancel"):
+    if sc2.button("✖ Cancelar", use_container_width=True, key=f"stg_dlg_cancel_{idx}_{idx}"):
         st.session_state["_staging_edit_idx"] = None
         st.rerun()
 
