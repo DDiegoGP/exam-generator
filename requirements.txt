@@ -1,5 +1,5 @@
 streamlit>=1.54.0
-pandas>=2.0.0
+pandas>=2.0.0,<3   # la 3 cambia cómo se comportan los textos y las tablas vacías: se prueba con la 2.x
 openpyxl>=3.1.0
 xlrd>=2.0.1          # .xls del corrector (Análisis)
 python-docx>=1.0.0

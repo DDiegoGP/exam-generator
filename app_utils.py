@@ -1945,8 +1945,9 @@ def filtros_bitacora(p: str, df: pd.DataFrame, bloques: list, contar_en: pd.Data
         _u = base["usada"].astype(str).replace({"nan": "", "None": ""})
         _n = {"Todos": len(base), "Nunca usada": int((_u.str.strip() == "").sum()),
               "Usada": int((_u.str.strip() != "").sum()),
-              "Usada >6m": int(_u.apply(lambda v: es_uso_antiguo(v, 6)).sum()),
-              "Usada >12m": int(_u.apply(lambda v: es_uso_antiguo(v, 12)).sum())}
+              # cuenta en Python: con la lista vacía (todas ya elegidas) pandas daba '' y int('') fallaba
+              "Usada >6m": sum(1 for v in _u if es_uso_antiguo(v, 6)),
+              "Usada >12m": sum(1 for v in _u if es_uso_antiguo(v, 12))}
         c2 = st.columns([3.3, 1.9, 1.3, 0.6], vertical_alignment="bottom")
         with c2[0].container(key=f"pill_{p}uso"):
             f_uso = st.radio("Uso", list(_USO_LBL), key=K["uso"], horizontal=True,
