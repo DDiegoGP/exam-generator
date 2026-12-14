@@ -5045,8 +5045,8 @@ def _dialog_compilar_pdf():
             st.code("\n\n".join(_err[:6]), language=None)
         elif _log.strip():
             st.warning("El servidor no ha dado detalles del fallo; mira el log completo.")
-        with st.expander("📋 Log completo"):
-            st.code(_log[:4000], language="")
+        with st.expander("📋 Log completo (el final, que es donde está el error)"):
+            st.code(_log[-6000:], language="")
 
 
 @st.dialog("📄 Vista PDF compilado", width="large")

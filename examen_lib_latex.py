@@ -2941,6 +2941,9 @@ def compilar_latex_online(tex_str: str, sty_bytes: bytes,
     """
     import io as _io, tarfile as _tar, requests as _req
 
+    # Nombre interno corto, sin espacios ni tildes: con espacios y largo, LaTeX parte la línea «Output written on …»
+    # y latexonline no encuentra el PDF («failed to extract output name»). El PDF descargado conserva su nombre.
+    nombre = "examen"     # siempre el mismo: corto y sin espacios (la línea del log no se parte)
     tex_fname = f"{nombre}.tex"
 
     # Construir archivo tar.gz en memoria con .tex + .sty + extras
