@@ -5035,9 +5035,16 @@ def _dialog_compilar_pdf():
         _prog.progress(100, text="❌ Error")
         _status.error("Error de compilación")
         _log = str(_ex)
-        _err_lines = [l for l in _log.splitlines() if "error" in l.lower()]
-        if _err_lines:
-            st.warning("**Errores detectados:**\n\n" + "\n".join(f"- `{l.strip()}`" for l in _err_lines[:10]))
+        _ls = _log.splitlines()
+        _err = []     # «archivo.tex:123: error: …» y las dos líneas siguientes (dónde está el fallo)
+        for _i, _l in enumerate(_ls):
+            if ": error:" in _l or _l.startswith("!"):
+                _err.append("\n".join(x.rstrip() for x in _ls[_i:_i + 3]))
+        if _err:
+            st.warning("**Dónde falla** (copia esto si me lo tienes que enviar):")
+            st.code("\n\n".join(_err[:6]), language=None)
+        elif _log.strip():
+            st.warning("El servidor no ha dado detalles del fallo; mira el log completo.")
         with st.expander("📋 Log completo"):
             st.code(_log[:4000], language="")
 
