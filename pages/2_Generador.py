@@ -4107,6 +4107,7 @@ def _ejecutar_export(previa: bool = False):
         # Encabezado/pie
         "fancyhdr_on":   cfg.get("fancyhdr_on", True),
         "footer_text":   cfg.get("footer_text", ""),
+        "asig_corta":    cfg.get("asig_corta", ""),
         "dos_por_hoja":  cfg.get("dos_por_hoja", False),
         # Info en soluciones
         "sol_info_bloque": cfg.get("sol_info_bloque", False),
@@ -5408,6 +5409,10 @@ with tab_exp:
                                          help="Asignatura y modelo arriba; número de página abajo.")
                 footer_text = fd2.text_input("Texto en el pie", value=cfg.get("footer_text", ""), key="exp_footer",
                                              placeholder="ej.: Prohibido el uso del móvil", disabled=not fancyhdr_on)
+                asig_corta = st.text_input("Nombre corto para la cabecera de las páginas (opcional)",
+                                           value=cfg.get("asig_corta", ""), key="exp_asig_corta", disabled=not fancyhdr_on,
+                                           placeholder="ej.: PR en CC. de la Salud (806048)",
+                                           help="Si lo dejas vacío, sale la asignatura; y si no cabe, «tipo de examen · fecha».")
 
             with _sec_exp("Preguntas", False):
                 fe1, fe2 = st.columns([1.3, 1])
@@ -5550,7 +5555,7 @@ with tab_exp:
             "espaciado": espaciado, "margenes": margenes,
             "cabecera_compacta": cabecera_compacta, "sin_recuadro": sin_recuadro,
             "estilo_num": estilo_num,
-            "fancyhdr_on": fancyhdr_on, "footer_text": footer_text,
+            "fancyhdr_on": fancyhdr_on, "footer_text": footer_text, "asig_corta": asig_corta,
             "dos_por_hoja": dos_por_hoja,
             # Puntos y penalización
             "pts_fund": pts_fund_val, "pts_test": pts_test_val,

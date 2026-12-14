@@ -2048,6 +2048,7 @@ def generar_latex_strings(master, nombre, cfg, modo_solucion=False) -> dict:
 \tipoexamen{[[TIPO_EXAMEN]]}
 \institucion{[[INSTITUCION]]}
 \asignatura{[[TITULO]]}
+\asignaturacorta{[[ASIG_CORTA]]}
 \fecha{[[FECHA]]}
 \duracion{[[TIEMPO]]}
 \version{[[VERSION]]}
@@ -2102,6 +2103,7 @@ def generar_latex_strings(master, nombre, cfg, modo_solucion=False) -> dict:
         tex = tex.replace('[[TIPO_EXAMEN]]', _escape_latex(tipo_raw))
         tex = tex.replace('[[INSTITUCION]]', _escape_latex(cfg.get('entidad', '')))
         tex = tex.replace('[[TITULO]]',      _escape_latex(cfg.get('titulo_asignatura', '')))
+        tex = tex.replace('[[ASIG_CORTA]]',  _escape_latex(cfg.get('asig_corta', '').strip()))
         tex = tex.replace('[[FECHA]]',       _escape_latex(cfg.get('fecha', '')))
         tex = tex.replace('[[TIEMPO]]',      _escape_latex(cfg.get('tiempo', '')))
         tex = tex.replace('[[VERSION]]',     m['letra_version'])
@@ -2111,6 +2113,9 @@ def generar_latex_strings(master, nombre, cfg, modo_solucion=False) -> dict:
         # Caja alumno (omitir si sin_recuadro) — según el diseño de página
         instr = cfg.get('instr_gen', '').strip()
         _instr_tex = _escape_latex(instr) if instr else ''
+        if m.get('preguntas'):      # test: el alumno copia el modelo en la hoja de respuestas del corrector
+            _av = r'\textit{Indique el modelo de examen (\textbf{\theversion}) en la hoja de respuestas.}'
+            _instr_tex = _av + (r'\\ ' + _instr_tex if _instr_tex else '')
         _partes = [p for p, hay in (('Parte I', bool(cfg.get('fundamentales_data'))), ('Parte II', bool(m.get('preguntas')))) if hay]
         if cfg.get('sin_recuadro', False):
             _caja = ''
@@ -2123,7 +2128,7 @@ def generar_latex_strings(master, nombre, cfg, modo_solucion=False) -> dict:
         # Instrucciones (en el diseño «banda» van junto a los datos del alumno)
         _instr_junto = _diseno == 'banda' and not cfg.get('sin_recuadro', False) and bool(campos_alumno)
         tex = tex.replace('[[INSTRUCCIONES_TEX]]',
-                          '\\instrucciones{' + _instr_tex + '}\n' if instr and not _instr_junto else '')
+                          '\\instrucciones{' + _instr_tex + '}\n' if _instr_tex and not _instr_junto else '')
 
         # ── Estilo de numeración configurable ────────────────────────────────
         estilo_num = cfg.get('estilo_num', 'cuadrado')
