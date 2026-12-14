@@ -66,6 +66,7 @@
 \usepackage{geometry}
 \usepackage{graphicx}
 \usepackage{fancyhdr}
+\usepackage{truncate}   % la asignatura en la cabecera se recorta con «…» si no cabe
 \usepackage{enumitem}
 \usepackage{titlesec}
 \usepackage{xcolor}
@@ -190,8 +191,15 @@
 % ============================================================================
 \pagestyle{fancy}
 \fancyhf{}
-\fancyhead[L]{\small\textcolor{secundario}{\textbf{\theasignatura}}}
-\fancyhead[R]{\small\textcolor{secundario}{Versión \theversion}}
+% Modelo bien visible en todas las páginas (el alumno lo copia en la hoja de respuestas)
+% Recuadro grande del modelo en la primera página
+\newcommand{\cajamodelogrande}{\fcolorbox{primario}{white}{\begin{minipage}{25mm}\centering\vspace{1.2mm}%
+    {\footnotesize\bfseries MODELO\par}\vspace{1.5mm}%
+    {\fontsize{28}{28}\selectfont\bfseries\theversion\par}\vspace{1.8mm}%
+    {\scriptsize\color{black}Indíquelo en la\\hoja de respuestas\par}\vspace{1mm}\end{minipage}}}
+\newcommand{\cajamodelocab}{\fcolorbox{primario}{white}{\small\textbf{Modelo \theversion}}}
+\fancyhead[L]{\small\textcolor{secundario}{\textbf{\truncate{\dimexpr\headwidth-30mm\relax}{\theasignatura}}}}
+\fancyhead[R]{\cajamodelocab}
 \fancyfoot[C]{\small\textcolor{secundario}{Página \textbf{\thepage}}}
 \renewcommand{\headrulewidth}{0.5pt}
 \renewcommand{\headrule}{\hbox to\headwidth{\color{primario}\leaders\hrule height \headrulewidth\hfill}}
@@ -209,9 +217,15 @@
     \if@cabeceracompacta
         % CABECERA COMPACTA: una línea, sin tcolorbox
         \noindent
-        {\Large\bfseries\color{primario}\thetipoexamen\strut} \hfill {\large Versión \theversion}\\
-        {\large\bfseries\theasignatura\strut}\\
-        {\small\theinstitucion{} | \thefecha{} | \theduracion}
+        \begin{minipage}[t]{\dimexpr\linewidth-34mm\relax}\raggedright
+            {\Large\bfseries\color{primario}\thetipoexamen\strut}\par\vspace{1mm}
+            {\large\bfseries\theasignatura\strut}\par\vspace{1mm}
+            {\small\theinstitucion}\par
+            {\small\thefecha{} \textbar{} \theduracion}
+        \end{minipage}\hfill
+        \begin{minipage}[t]{30mm}\raggedleft\vspace{0pt}
+            \cajamodelogrande
+        \end{minipage}\par
         \vspace{3mm}
         \hrule
         \vspace{2mm}
@@ -226,11 +240,13 @@
         ]
             \color{primario}
             \ifx\thelogo\empty
-                % Sin logo: texto ocupa todo el ancho, tamaño adaptable
-                \raggedright
+                % Sin logo: texto a la izquierda y el modelo en grande a la derecha
+                \begin{minipage}[c]{\dimexpr\linewidth-32mm\relax}\raggedright
                 {\fontsize{16}{20}\selectfont\bfseries\thetipoexamen\strut}\\[2mm]
                 {\large\bfseries\theasignatura\strut}\\[1mm]
                 {\normalsize\theinstitucion}
+                \end{minipage}\hfill
+                \begin{minipage}[c]{28mm}\raggedleft\cajamodelogrande\end{minipage}
             \else
                 \begin{minipage}[c]{0.70\textwidth}
                     \raggedright
@@ -262,7 +278,7 @@
                 \hfill
                 \textcolor{secundario}{\textbf{$\circledcirc$}} \textbf{Dur.:} \theduracion
                 \hfill
-                \textcolor{secundario}{\textbf{$\blacksquare$}} \textbf{Ver.:} \theversion
+                \textcolor{secundario}{\textbf{$\blacksquare$}} \textbf{Modelo:} \textbf{\theversion}
             \else
                 \noindent
                 \begin{minipage}[c]{0.45\linewidth}
@@ -272,7 +288,7 @@
                     \textcolor{secundario}{\textbf{$\circledcirc$}} \textbf{Duración:} \theduracion
                 \end{minipage}%
                 \begin{minipage}[c]{0.22\linewidth}
-                    \textcolor{secundario}{\textbf{$\blacksquare$}} \textbf{Versión:} \theversion
+                    \textcolor{secundario}{\textbf{$\blacksquare$}} \textbf{Modelo:} \textbf{\theversion}
                 \end{minipage}
             \fi
         \end{tcolorbox}
@@ -584,7 +600,7 @@
 \newcommand{\cajamodelo}[1][15mm]{%
     \tikz[baseline=(m.center)]\node[draw=primario, line width=1.2pt, rounded corners=1.5mm,
         minimum width=#1, minimum height=#1, inner sep=1pt, align=center, fill=white] (m)
-        {{\tiny\sffamily\textcolor{secundario}{MODELO}}\\[-1pt]{\fontsize{24}{24}\selectfont\bfseries\color{primario}\theversion}};%
+        {{\tiny\sffamily\textcolor{secundario}{MODELO}}\\[3pt]{\fontsize{24}{24}\selectfont\bfseries\color{primario}\theversion}};%
 }
 % Casillas para escribir el DNI
 \newcommand{\casillas}[1]{%
@@ -640,7 +656,7 @@
 \fancypagestyle{primerapag}{\fancyhf{}\renewcommand{\headrulewidth}{0pt}\renewcommand{\headrule}{}%
     \fancyfoot[C]{\small\textcolor{secundario}{\@pie Modelo \textbf{\theversion}\quad·\quad\paginade}}}
 \fancyhf{}
-\fancyhead[L]{\small\textcolor{secundario}{\theasignatura}}
+\fancyhead[L]{\truncate{\dimexpr\headwidth-45mm\relax}{\small\textcolor{secundario}{\theasignatura}}}
 \fancyhead[R]{\small\textcolor{secundario}{\thetipoexamen}}
 \fancyfoot[C]{\small\textcolor{secundario}{\@pie Modelo \textbf{\theversion}\quad·\quad\paginade}}
 \renewcommand{\piepagina}[1]{\def\@pietxt{#1}}
@@ -679,7 +695,7 @@
     \fancyfoot[C]{\small\@pie\paginade}}
 \fancyhf{}
 \fancyhead[L]{\small\theinstitucion}
-\fancyhead[R]{\small\theasignatura\quad·\quad Modelo \textbf{\theversion}}
+\fancyhead[R]{\small\truncate{\dimexpr\headwidth-60mm\relax}{\theasignatura}\quad·\quad Modelo \textbf{\theversion}}
 \fancyfoot[C]{\small\@pie\paginade}
 \renewcommand{\headrule}{\hbox to\headwidth{\leaders\hrule height 0.6pt\hfill}}
 \renewcommand{\piepagina}[1]{\def\@pietxt{#1}}
@@ -719,7 +735,7 @@
 \fancypagestyle{primerapag}{\fancyhf{}\renewcommand{\headrulewidth}{0pt}\renewcommand{\headrule}{}%
     \fancyfoot[R]{\footnotesize\textcolor{secundario}{\@pie\thepage/\pageref{LastPage}}}}
 \fancyhf{}
-\fancyhead[L]{\footnotesize\textcolor{secundario}{\theasignatura\quad·\quad\thetipoexamen}}
+\fancyhead[L]{\truncate{\dimexpr\headwidth-45mm\relax}{\footnotesize\textcolor{secundario}{\theasignatura\quad·\quad\thetipoexamen}}}
 \fancyhead[R]{\footnotesize\textcolor{secundario}{Modelo \textbf{\theversion}}}
 \fancyfoot[R]{\footnotesize\textcolor{secundario}{\@pie\thepage/\pageref{LastPage}}}
 \renewcommand{\headrule}{\hbox to\headwidth{\color{secundario}\leaders\hrule height 0.3pt\hfill}}
@@ -745,7 +761,7 @@
         \end{minipage}\hfill
         \begin{minipage}[c]{19mm}\raggedleft
             \tikz\node[fill=white, rounded corners=1.5mm, minimum width=17mm, minimum height=17mm, inner sep=1pt, align=center]
-                {{\tiny\sffamily\textcolor{secundario}{MODELO}}\\[-1pt]{\fontsize{24}{24}\selectfont\bfseries\color{primario}\theversion}};
+                {{\tiny\sffamily\textcolor{secundario}{MODELO}}\\[3pt]{\fontsize{24}{24}\selectfont\bfseries\color{primario}\theversion}};
         \end{minipage}
     \end{tcolorbox}
     \vspace{0.5mm}\noindent{\small\textcolor{secundario}{Fecha:} \textbf{\thefecha}\qquad\textcolor{secundario}{Duración:} \textbf{\theduracion}}\par
@@ -768,7 +784,7 @@
 \fancypagestyle{primerapag}{\fancyhf{}\renewcommand{\headrulewidth}{0pt}\renewcommand{\headrule}{}%
     \fancyfoot[C]{\small\textcolor{secundario}{\@pie\paginade}}}
 \fancyhf{}
-\fancyhead[L]{\small\textbf{\textcolor{primario}{\theasignatura}}}
+\fancyhead[L]{\truncate{\dimexpr\headwidth-45mm\relax}{\small\textbf{\textcolor{primario}{\theasignatura}}}}
 \fancyhead[R]{\small\textcolor{secundario}{Modelo \textbf{\theversion}\quad·\quad\paginade}}
 \fancyfoot[C]{\small\textcolor{secundario}{\@pie}}
 \renewcommand{\headrule}{\hbox to\headwidth{\color{primario}\leaders\hrule height 2.5pt\hfill}}
