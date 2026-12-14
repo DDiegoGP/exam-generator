@@ -206,8 +206,13 @@ def guardar_borrador(forzar: bool = False) -> bool:
             "Estado": "Borrador", "Contenido": _json(c), "Usuario": usuario(),
             "Actualizado": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
     A.upsert_examen(ss.excel_dfs, fila)
-    guardar_hojas([A.SHEET_EXAMENES])
-    ss["draft_id"], ss["_draft_sig"], ss["_draft_t"] = did, f, time.time()
+    ss["draft_id"] = did
+    if not guardar_hojas([A.SHEET_EXAMENES]):      # no se da por guardado si Google no lo ha confirmado
+        ss["_draft_err"] = "; ".join(ss.get("_sync_errors") or []) or "error desconocido al escribir en Google"
+        ss["_draft_t"] = time.time()              # reintenta en el siguiente ciclo, sin saturar
+        return False
+    ss.pop("_draft_err", None)
+    ss["_draft_sig"], ss["_draft_t"] = f, time.time()
     return True
 
 
@@ -238,6 +243,13 @@ def indicador_borrador():
         guardar_borrador()
     except Exception as e:   # sin conexión, etc.: no interrumpe el trabajo
         st.caption(f"No se ha podido guardar el borrador: {e}")
+    if ss.get("_draft_err"):
+        st.error("**El examen NO está guardado en la base de datos.** No se ha podido escribir en Google: "
+                 f"{ss['_draft_err'][:300]}")
+        if st.button("Reintentar ahora", key="bor_retry", type="primary"):
+            guardar_borrador(forzar=True)
+            st.rerun(scope="fragment")
+        return
     pend = _firma(c) != ss.get("_draft_sig")
     t = ss.get("_draft_t")
     if pend:

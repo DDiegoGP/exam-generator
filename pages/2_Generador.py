@@ -4346,8 +4346,11 @@ def _ejecutar_export(previa: bool = False):
             _fila.update({"Contenido": E._json(_RVd.conservar(nombre_arch, E.contenido())), "Usuario": E.usuario()})
             _A.upsert_examen(st.session_state.excel_dfs, _fila)
             E.borrar_borrador()
-            guardar_hojas([_A.SHEET_EXAMENES])
-            ef["_registrado"] = nombre_arch
+            if guardar_hojas([_A.SHEET_EXAMENES]):
+                ef["_registrado"] = nombre_arch
+            else:
+                st.session_state["_draft_err"] = ("no se ha podido registrar el examen exportado: "
+                                                  + "; ".join(st.session_state.get("_sync_errors") or []))
         except Exception as _e:
             st.session_state.setdefault("_sync_errors", []).append(
                 f"⚠️ No se pudo registrar el examen para el análisis: {_e}")

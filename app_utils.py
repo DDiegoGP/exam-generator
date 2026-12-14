@@ -739,6 +739,12 @@ def sync_hoja_gsheets(bloque: str) -> bool:
         return False
 
     try:
+        try:      # el permiso de Google caduca a la hora: se renueva antes de escribir (también en el autoguardado)
+            import sesion as _SES
+            _SES.token_al_dia(_oauth_cfg())
+            token = ss.get("google_token") or token
+        except Exception:
+            pass
         import gspread
         from google.oauth2.credentials import Credentials
 
@@ -1594,8 +1600,9 @@ def datos_de_fila(row: dict, **cambios) -> dict:
     return d
 
 
-def guardar_hojas(hojas: list):
-    """Persiste excel_dfs tras cambiar hojas que no son de preguntas (local + Google Sheets)."""
+def guardar_hojas(hojas: list) -> bool:
+    """Persiste excel_dfs tras cambiar hojas que no son de preguntas (local + Google Sheets).
+    Devuelve False si alguna hoja no se ha podido escribir en Google (el motivo queda en _sync_errors)."""
     for h in hojas:
         _hist_registrar(h)
     dfs = st.session_state.excel_dfs
@@ -1603,8 +1610,9 @@ def guardar_hojas(hojas: list):
     path = st.session_state.get("excel_path", "")
     if path:
         lib.guardar_excel_local(path, dfs)
-    for h in hojas:
-        sync_hoja_gsheets(h)
+    if not st.session_state.get("_gsheets_id"):
+        return True
+    return all([sync_hoja_gsheets(h) for h in hojas])
 
 
 _PLANTILLAS_SOL = {
