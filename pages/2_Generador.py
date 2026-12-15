@@ -3710,72 +3710,44 @@ with tab_prev:
             warns_gen    = []
 
             # ── Aplicar receta automática ─────────────────────────────────────
-            for bloque, temas_cfg in auto_rec.items():
-                for tema_key, dif_cfg in temas_cfg.items():
-                    for dif_name, n_req in dif_cfg.items():
-                        if n_req <= 0:
-                            continue
-                        if tema_key == "__ALL__":
-                            already_fixed = [
-                                p for p in sel_prev
-                                if df_lookup.get(p, {}).get("bloque", "") == bloque
-                                and _dif_norm(df_lookup.get(p, {}).get("dificultad", "")) == _dif_norm(dif_name)
-                            ]
-                            pool_ids = df_total[
-                                (df_total["bloque"] == bloque) &
-                                (df_total["dificultad"].map(_dif_norm) == _dif_norm(dif_name)) &
-                                (~df_total["ID_Pregunta"].isin(already_used))
-                            ]["ID_Pregunta"].tolist()
-                            label_str = "(cualquier tema)"
-                        elif tema_key.startswith("__OBJ_"):
-                            obj_cod = tema_key[len("__OBJ_"):]
-                            already_fixed = [
-                                p for p in sel_prev
-                                if (bloque == "__GEN__" or df_lookup.get(p, {}).get("bloque", "") == bloque)
-                                and str(df_lookup.get(p, {}).get("objetivo", "")) == obj_cod
-                                and _dif_norm(df_lookup.get(p, {}).get("dificultad", "")) == _dif_norm(dif_name)
-                            ]
-                            _obj_mask = (
-                                ((df_total["bloque"] == bloque) | (bloque == "__GEN__")) &
-                                (df_total["dificultad"].map(_dif_norm) == _dif_norm(dif_name)) &
-                                (~df_total["ID_Pregunta"].isin(already_used))
-                            )
-                            if "objetivo" in df_total.columns:
-                                _obj_mask &= (df_total["objetivo"].astype(str) == obj_cod)
-                            pool_ids = df_total[_obj_mask]["ID_Pregunta"].tolist()
-                            label_str = f"Obj {obj_cod}"
-                        else:
-                            already_fixed = [
-                                p for p in sel_prev
-                                if df_lookup.get(p, {}).get("bloque", "") == bloque
-                                and str(df_lookup.get(p, {}).get("Tema", "")) == str(tema_key)
-                                and _dif_norm(df_lookup.get(p, {}).get("dificultad", "")) == _dif_norm(dif_name)
-                            ]
-                            pool_ids = df_total[
-                                (df_total["bloque"] == bloque) &
-                                (df_total["Tema"].astype(str) == str(tema_key)) &
-                                (df_total["dificultad"].map(_dif_norm) == _dif_norm(dif_name)) &
-                                (~df_total["ID_Pregunta"].isin(already_used))
-                            ]["ID_Pregunta"].tolist()
-                            label_str = f"Tema {tema_key}"
-
-                        needed = max(0, n_req - len(already_fixed))
-                        if get_estilo() == "bitacora" or st.session_state.get("auto_opts"):
-                            picked = _elegir_receta(pool_ids, needed, rng, df_lookup, exam_ids,
-                                                    st.session_state.get("auto_opts", {}) or {},
-                                                    sin_tope=tema_key not in ("__ALL__",) and not tema_key.startswith("__OBJ_"),
-                                                    an=_an_gen)
-                            actual = len(picked)
-                        else:
-                            actual = min(needed, len(pool_ids))
-                            picked = rng.sample(pool_ids, actual) if actual > 0 else []
-                        if actual < needed:
-                            warns_gen.append(
-                                f"**{bloque}** {label_str} {dif_name}: "
-                                f"receta={n_req}, fijas={len(already_fixed)}, añadidas={actual}"
-                            )
-                        exam_ids.extend(picked)
-                        already_used.update(picked)
+            # Las cantidades se AÑADEN a las fijas (igual que en la ventana de la receta). Primero lo más
+            # concreto (tema, objetivo) y al final «cualquier tema», para que no le quite preguntas.
+            def _rango(b_, k_):
+                return 3 if k_ == "__ALL__" else 2 if b_ == "__GEN__" else 1 if k_.startswith("__OBJ_") else 0
+            _casillas = sorted(((b_, k_, d_, int(n_ or 0)) for b_, tc in auto_rec.items() for k_, dc in tc.items()
+                                for d_, n_ in dc.items() if int(n_ or 0) > 0), key=lambda x: _rango(x[0], x[1]))
+            for bloque, tema_key, dif_name, n_req in _casillas:
+                _m = ((df_total["dificultad"].map(_dif_norm) == _dif_norm(dif_name))
+                      & ~df_total["ID_Pregunta"].isin(already_used))
+                if bloque != "__GEN__":
+                    _m &= df_total["bloque"] == bloque
+                if tema_key == "__ALL__":
+                    label_str = "(cualquier tema)"
+                elif tema_key.startswith("__OBJ_"):
+                    obj_cod = tema_key[len("__OBJ_"):]
+                    if "objetivo" in df_total.columns:
+                        _m &= df_total["objetivo"].astype(str) == obj_cod
+                    label_str = f"objetivo {obj_cod}"
+                else:
+                    _m &= df_total["Tema"].astype(str) == str(tema_key)
+                    label_str = f"tema {tema_key}"
+                pool_ids = df_total[_m]["ID_Pregunta"].tolist()
+                if get_estilo() == "bitacora" or st.session_state.get("auto_opts"):
+                    picked = _elegir_receta(pool_ids, n_req, rng, df_lookup, exam_ids,
+                                            st.session_state.get("auto_opts", {}) or {},
+                                            sin_tope=_rango(bloque, tema_key) == 0, an=_an_gen)
+                else:
+                    picked = rng.sample(pool_ids, min(n_req, len(pool_ids)))
+                if len(picked) < n_req:
+                    warns_gen.append(f"**{'Objetivos generales' if bloque == '__GEN__' else bloque}** {label_str}, "
+                                     f"dificultad {dif_name}: pedías {n_req} y solo hay {len(picked)} que cumplan "
+                                     "las opciones de la receta.")
+                exam_ids.extend(picked)
+                already_used.update(picked)
+            _esperadas = len(sel_prev) + sum(x[3] for x in _casillas)
+            if len(exam_ids) < _esperadas:
+                warns_gen.insert(0, f"**El examen tiene {len(exam_ids)} preguntas y habías pedido {_esperadas}** "
+                                    f"({len(sel_prev)} fijas + {_esperadas - len(sel_prev)} de la receta).")
 
             st.session_state["gen_warnings"] = warns_gen
 
