@@ -2331,7 +2331,7 @@ def generar_latex_strings(master, nombre, cfg, modo_solucion=False) -> dict:
                               _gen_notacal_final() + '\\end{document}')
 
         # ── Hoja de respuestas ───────────────────────────────────────────────
-        if cfg.get('hoja_respuestas', False) and not modo_solucion:
+        if cfg.get('hoja_respuestas', False) and not modo_solucion and cfg.get('estilo_hoja', 'omr') != 'lectura':
             n_test = len(m.get('preguntas', []))
             estilo_hoja = cfg.get('estilo_hoja', 'omr')
             tex = tex.replace('[[HOJA_RESPUESTAS]]', _gen_hoja_respuestas(n_test, estilo_hoja))

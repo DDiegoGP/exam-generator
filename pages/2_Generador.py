@@ -4072,7 +4072,8 @@ def _ejecutar_export(previa: bool = False):
         "titulo_test":    cfg.get("titulo_test", "PREGUNTAS TEST"),
         # Hoja de respuestas
         "hoja_respuestas": cfg.get("hoja_respuestas", False),
-        "estilo_hoja":     cfg.get("estilo_hoja", "omr"),
+        "estilo_hoja":     cfg.get("estilo_hoja", "lectura"),
+        "hoja_modo":       cfg.get("hoja_modo", "generica"),
         # Marca de agua
         "watermark_sol":  cfg.get("watermark_sol", False),
         "watermark_text": cfg.get("watermark_text", "SOLUCIONES"),
@@ -4181,6 +4182,17 @@ def _ejecutar_export(previa: bool = False):
                     ef["_zip_all"][f"{_arch}_MOD{_l}_SOL.tex"] = _d
             ef[f"latex_exam{_sfx}"] = _tex_ex   # "" | "_TEST" | "_DEV"
             ef[f"latex_sol{_sfx}"]  = _tex_sol
+
+    # Hoja de respuestas para corregir con la app (documento aparte, una genérica o una por modelo)
+    ef.pop("latex_hoja", None)
+    if cfg_export.get("hoja_respuestas") and cfg_export.get("estilo_hoja") == "lectura" and ef.get("_master"):
+        import hoja_lectura as _HL
+        _mods = [m_["letra_version"] for m_ in ef["_master"]]
+        _nq = len(ef["_master"][0].get("preguntas") or [])
+        if _nq:
+            ef["latex_hoja"] = _HL.documentos(cfg_export, _nq, _mods, cfg_export.get("hoja_modo", "generica"))
+            for _etq, _t in ef["latex_hoja"].items():
+                ef["_zip_all"][f"{nombre_arch}_HOJA_RESPUESTAS{'_MOD' + _etq if _etq else ''}.tex"] = _t
 
     # Incluir PDF del formulario en el ZIP si procede
     _form_bytes_final = st.session_state.get("_formulario_bytes")
@@ -4927,14 +4939,19 @@ def _compilar_todos(ef):
             trabajos.append((sfx, letra, False))
             if ef.get(f"latex_sol{sfx}"):
                 trabajos.append((sfx, letra, True))
+    trabajos += [("_HOJA", etq, False) for etq in (ef.get("latex_hoja") or {})]
     prog = st.progress(0, text="Compilando…")
     errores, avisos = [], []
     for k, (sfx, letra, sol) in enumerate(trabajos):
         nombre = f"{ef.get('nombre', 'examen')}{sfx}"
         pdf_name = f"{nombre}_MOD{letra}{'_SOL' if sol else ''}.pdf"
+        if sfx == "_HOJA":
+            nombre = f"{ef.get('nombre', 'examen')}_HOJA_RESPUESTAS{'_MOD' + letra if letra else ''}"
+            pdf_name = nombre + ".pdf"
         prog.progress(k / max(1, len(trabajos)), text=f"Compilando {pdf_name}…")
         try:
-            tex = (ef[f"latex_sol{sfx}"] if sol else ef[f"latex_exam{sfx}"])[letra]
+            tex = (ef["latex_hoja"] if sfx == "_HOJA" else
+                   ef[f"latex_sol{sfx}"] if sol else ef[f"latex_exam{sfx}"])[letra]
             pdf = lib.compilar_latex_online(tex_str=tex, sty_bytes=sty, extra_files=imgs, nombre=nombre)
             ef["_zip_all"][pdf_name] = pdf
             if sol and sfx in ("", "_TEST"):
@@ -5164,10 +5181,25 @@ with tab_exp:
         with _g_extra:
             # ── 4b-bis. Hoja de respuestas ────────────────────────────────────────
             with _sec_exp("Hoja de respuestas", False):
-                st.caption("Se añade como página final del examen (solo en versión alumno, no en soluciones).")
                 hr1, hr2 = st.columns([1, 2])
                 hoja_respuestas = hr1.checkbox("Generar hoja de respuestas",
                                                value=cfg.get("hoja_respuestas", False), key="exp_hoja_resp")
+                _estilo_hoja_opts = {"lectura": "Para corregir con la app (hoja aparte, A4)",
+                                     "omr": "Burbujas, al final del examen", "tabla": "Tabla de celdas, al final del examen"}
+                _estilo_hoja_cur = cfg.get("estilo_hoja", "lectura")
+                estilo_hoja = hr2.selectbox("Tipo de hoja", list(_estilo_hoja_opts), format_func=_estilo_hoja_opts.get,
+                                            index=list(_estilo_hoja_opts).index(_estilo_hoja_cur) if _estilo_hoja_cur in _estilo_hoja_opts else 0,
+                                            key="exp_estilo_hoja", disabled=not hoja_respuestas)
+                hoja_modo = cfg.get("hoja_modo", "generica")
+                if estilo_hoja == "lectura":
+                    st.caption("Documento aparte, igual para todos los alumnos: se imprime en un solo montón. Lleva marcas en las "
+                               "esquinas, DNI para rellenar y zona de correcciones, para corregir las fotos o escaneos en Análisis.")
+                    if int(cfg.get("vers", 1) or 1) > 1:
+                        _hm = {"generica": "Genérica: el alumno marca su modelo", "por_modelo": "Una por modelo (el modelo va impreso)"}
+                        hoja_modo = _seg(st, "Modelo en la hoja", _hm, "exp_hoja_modo",
+                                         cfg.get("hoja_modo", "generica") if cfg.get("hoja_modo", "generica") in _hm else "generica")
+                else:
+                    st.caption("Se añade como página final del examen (solo en versión alumno, no en soluciones).")
 
         with _g_extra:
             # ── 4b-ter. Solucionario ──────────────────────────────────────────────
@@ -5180,13 +5212,6 @@ with tab_exp:
                 titulo_solucionario = sl2.text_input("Título del apéndice",
                                                      value=cfg.get("titulo_solucionario", "Solucionario"),
                                                      key="exp_tit_sol", disabled=not incluir_solucionario)
-                _estilo_hoja_opts = {"omr": "OMR — Burbujas (○ A ○ B ○ C ○ D)", "tabla": "Tabla — Celdas para marcar"}
-                _estilo_hoja_cur  = cfg.get("estilo_hoja", "omr")
-                _estilo_hoja_idx  = list(_estilo_hoja_opts.keys()).index(_estilo_hoja_cur) if _estilo_hoja_cur in _estilo_hoja_opts else 0
-                estilo_hoja = hr2.selectbox("Estilo de la hoja", list(_estilo_hoja_opts.keys()),
-                                            index=_estilo_hoja_idx,
-                                            format_func=lambda x: _estilo_hoja_opts[x],
-                                            key="exp_estilo_hoja", disabled=not hoja_respuestas)
 
         with _g_extra:
             # ── 4b-cuarto. Guía de corrección (rúbrica) ──────────────────────────
@@ -5545,7 +5570,7 @@ with tab_exp:
             # Títulos de secciones
             "titulo_fund": titulo_fund, "titulo_test": titulo_test,
             # Hoja de respuestas
-            "hoja_respuestas": hoja_respuestas, "estilo_hoja": estilo_hoja,
+            "hoja_respuestas": hoja_respuestas, "estilo_hoja": estilo_hoja, "hoja_modo": hoja_modo,
             # Marca de agua
             "watermark_sol": watermark_sol, "watermark_text": watermark_text,
             # Info en soluciones
@@ -5841,6 +5866,8 @@ with tab_exp:
                 _compile_opts = [("exam", s, _doc_lbl_map[s]) for s in _tex_avail_sfxs]
                 if _rub_tex_bytes:
                     _compile_opts.append(("rub", "", "Rúbrica / Guía de corrección"))
+                for _etq in (_ef_now.get("latex_hoja") or {}) if _ef_now else []:
+                    _compile_opts.append(("hoja", _etq, "Hoja de respuestas" + (f" · modelo {_etq}" if _etq else "")))
 
                 if len(_compile_opts) > 1:
                     _doc_sel = st.selectbox(
@@ -5864,7 +5891,11 @@ with tab_exp:
                     else:
                         _cx1, _cx2, _cx3 = st.columns([1, 1, 2])
 
-                    if _doc_type == "rub":
+                    if _doc_type == "hoja":
+                        _cx1.caption(f"📝 **{_doc_label}**")
+                        _cx2.caption("A4 · para corregir con la app")
+                        _tex_preview_src = _ef_now["latex_hoja"][_compile_sfx]
+                    elif _doc_type == "rub":
                         _cx1.caption(f"📐 **{_doc_label}**")
                         _cx2.caption(_rub_tex_key)
                         _tex_preview_src = _rub_tex_bytes
@@ -5883,7 +5914,12 @@ with tab_exp:
 
                     if _cx3.button("🔨 Compilar PDF", type="primary",
                                     use_container_width=True, key="btn_compile_pdf"):
-                        if _doc_type == "rub":
+                        if _doc_type == "hoja":
+                            _hn = f"{_nombre_base}_HOJA_RESPUESTAS{'_MOD' + _compile_sfx if _compile_sfx else ''}"
+                            st.session_state["_compile_request"] = {
+                                "tex": _ef_now["latex_hoja"][_compile_sfx], "sty": _sty_b, "imgs": {},
+                                "nombre": _hn, "pdf_name": _hn + ".pdf"}
+                        elif _doc_type == "rub":
                             st.session_state["_compile_request"] = {
                                 "tex":    _rub_tex_bytes,
                                 "sty":    _sty_b, "imgs": _img_files,
