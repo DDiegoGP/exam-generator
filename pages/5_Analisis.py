@@ -380,8 +380,27 @@ if guardable:
 else:
     store = _dec_store(f"{ex_id}|{vista}|{clave}", False)
 dec = store["dec"]
-punt_orig = A.puntuar(M, A.aceptadas(clave))
-punt_new = A.puntuar(M, A.aceptadas(clave, dec))
+# Penalización: la del examen con hojas de respuestas; −0,33 (la del corrector) con su Excel. Se cambia en «Notas».
+def _pen_examen() -> float:
+    if ex_id == "__none__":
+        return 0.0
+    c = (A._j(exs[exs["ID_Examen"] == ex_id].iloc[0].get("Contenido", ""), {}).get("cfg") or {})
+    t = str(c.get("pen_custom") if c.get("penalizacion") == "Personalizado" else c.get("penalizacion", "")).strip()
+    t = t.replace("−", "-").replace(",", ".").replace("-", "").strip()
+    if not t or t.lower().startswith("sin"):
+        return 0.0
+    try:
+        a_, b_ = (t.split("/") + ["1"])[:2]
+        return round(abs(float(a_) / float(b_)), 4)
+    except ValueError:
+        return 0.0
+_origen_hojas = ((data.get("meta") or {}).get("origen") == "hojas")
+_pk = f"an_pen|{ex_id}|{'hojas' if _origen_hojas else 'corrector'}"
+if _pk not in _ss:
+    _ss[_pk] = _pen_examen() if _origen_hojas else 0.33
+pen = float(_ss[_pk])
+punt_orig = A.puntuar(M, A.aceptadas(clave), pen)
+punt_new = A.puntuar(M, A.aceptadas(clave, dec), pen)
 
 
 def _opt_texts(j):
@@ -902,6 +921,39 @@ if t_alu is not None:
   with t_alu:
     st.markdown("<div class='an-note'>🔒 Esta tabla solo existe en esta sesión: no se guarda en ningún sitio. "
                 "Descárgala si la necesitas.</div>", unsafe_allow_html=True)
+    # ── Penalización (la del examen por defecto) y comparación ──
+    _PEN = {0.0: "Sin penalización", 0.2: "−0,20", 0.25: "−0,25", 0.33: "−0,33", 0.5: "−0,50"}
+    pc1, pc2 = st.columns([2.6, 0.8], vertical_alignment="bottom")
+    _opts = list(_PEN) + ["otra"]
+    _cur = round(pen, 2) if round(pen, 2) in _PEN else "otra"
+    with pc1.container(key="seg_an_pen"):
+        _pv = st.radio("Penalización por fallo", _opts, format_func=lambda x: _PEN.get(x, "Otra"), horizontal=True,
+                       key=f"{_pk}|r", index=_opts.index(_cur),
+                       help="Por defecto, la del examen (con hojas de respuestas) o la del corrector (−0,33).")
+    _nuevo = pc2.number_input("Valor", 0.0, 1.0, value=float(pen), step=0.05, format="%.2f", key=f"{_pk}|n") \
+        if _pv == "otra" else _pv
+    if abs(float(_nuevo) - pen) > 1e-9:
+        _ss[_pk] = float(_nuevo); st.rerun()
+    _cmp = []
+    for _p in sorted(set(list(_PEN) + [round(pen, 2)])):
+        _n = A.puntuar(M, A.aceptadas(clave, dec), _p)["Nota"]
+        _cmp.append({"Penalización": _PEN.get(_p, f"−{_p:.2f}") + (" ← actual" if abs(_p - pen) < 1e-6 else ""),
+                     "Media": round(float(_n.mean()), 2), "Aprobados (≥ 5)": int((_n >= 5).sum()),
+                     "Suspensos": int((_n < 5).sum())})
+    with st.expander("Cómo cambian las notas según la penalización"):
+        st.dataframe(pd.DataFrame(_cmp), hide_index=True, use_container_width=True)
+    # ── Lista de clase (GEA): nombres, DNI y no presentados ──
+    _lista = _ss.get("an_lista")
+    if _lista is None:
+        _lup = st.file_uploader("Lista de clase de GEA (opcional: nombres, DNI y no presentados)", type=["xls", "xlsx", "csv"],
+                                key="an_lista_up")
+        if _lup is not None:
+            try:
+                import correccion_ui as _CU
+                _lista = _CU.leer_lista(_lup.getvalue())
+            except Exception as e:
+                st.error(str(e))
+    _dec_n = st.radio("Decimales de la nota", [2, 1], horizontal=True, key="an_dec_nota", format_func=lambda d: f"{d} decimales" if d == 2 else "1 decimal")
     tabla = pd.DataFrame({
         "Alumno": sub_al["Alumno"].to_numpy(), "DNI": sub_al["DNI"].to_numpy(), "Modelo": sub_al["Modelo"].to_numpy(),
         "Aciertos": punt_new["Aciertos"].astype(int), "Fallos": punt_new["Fallos"].astype(int),
@@ -915,12 +967,32 @@ if t_alu is not None:
                    + ", ".join(f"P{j + 1} {A.DECISIONES[d['tipo']].lower()}{' ' + d['letra'] if d.get('letra') else ''}"
                                for j, d in sorted(dec.items())))
     else:
-        st.caption("Sin decisiones: las notas son las del corrector (penalización 0,33 por fallo).")
+        st.caption(f"Sin decisiones. Penalización: {'ninguna' if pen == 0 else f'−{pen:.2f}'.replace('.', ',')} por fallo.")
+    if _lista is not None and not _lista.empty:
+        import omr as _OMR
+        _k = tabla["DNI"].astype(str).map(_OMR.doc_clave)
+        _lk = _lista.assign(_k=_lista["DNI"].map(_OMR.doc_clave))
+        _nom = dict(zip(_lk["_k"], _lk["Alumno"])); _doc = dict(zip(_lk["_k"], _lk["DNI"]))
+        tabla["Alumno"] = [(_nom.get(k) or a) for k, a in zip(_k, tabla["Alumno"])]
+        tabla["DNI"] = [(_doc.get(k) or d) for k, d in zip(_k, tabla["DNI"])]
+        _np = _lk[~_lk["_k"].isin(set(_k))]
+        if len(_np):
+            tabla = pd.concat([tabla, pd.DataFrame({"Alumno": _np["Alumno"], "DNI": _np["DNI"], "Modelo": "",
+                                                    "Nota /10 nueva": np.nan})], ignore_index=True)
+        tabla = tabla.sort_values("Alumno", key=lambda c: c.astype(str).str.lower().replace("", "~")).reset_index(drop=True)
+        tabla["Calificación"] = ["No presentado" if pd.isna(v) else "" for v in tabla["Nota /10 nueva"]]
+        st.caption(f"Con la lista de GEA: {len(tabla) - len(_np)} presentados y {len(_np)} no presentados, ordenados por apellidos.")
+    if _origen_hojas:
+        tabla = tabla.drop(columns=["Puntuación corrector"], errors="ignore")
+    if not dec:
+        tabla = tabla.drop(columns=["Cambio (nota)"], errors="ignore")
+    tabla["Nota /10 nueva"] = tabla["Nota /10 nueva"].round(_dec_n)
+    tabla = tabla.rename(columns={"Nota /10 nueva": "Nota (sobre 10)", "Puntuación nueva": "Puntuación"})
     st.dataframe(tabla, hide_index=True, use_container_width=True, height=420)
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
         tabla.to_excel(w, index=False, sheet_name="Notas")
-    st.download_button("Descargar notas (.xlsx)", buf.getvalue(), file_name="notas_recalculadas.xlsx",
+    st.download_button("Descargar notas (.xlsx)", buf.getvalue(), file_name="notas.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="an_dl_notas")
 
 st.write("")
