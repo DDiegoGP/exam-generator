@@ -176,6 +176,11 @@
 \newcommand{\fecha}[1]{\def\thefecha{#1}}
 \newcommand{\duracion}[1]{\def\theduracion{#1}}
 \newcommand{\version}[1]{\def\theversion{#1}}
+% Con un solo modelo no se imprime el modelo en ningún sitio (la app pone \modelounico)
+\newif\ifmodelounico
+\newlength{\eg@anchomod}\setlength{\eg@anchomod}{24mm}
+\newcommand{\modelounico}{\modelounicotrue\setlength{\eg@anchomod}{0pt}}
+\newcommand{\simodelo}[1]{\ifmodelounico\else#1\fi}
 \newcommand{\logo}[1]{\def\thelogo{#1}}
 
 % Valores por defecto
@@ -195,9 +200,9 @@
 % Modelo bien visible en todas las páginas (el alumno lo copia en la hoja de respuestas)
 % Recuadro grande del modelo en la primera página
 % (de la altura de las dos primeras líneas del título; el aviso va en las instrucciones)
-\newcommand{\cajamodelogrande}{\fcolorbox{primario}{white}{\begin{minipage}{17mm}\centering\vspace{0.6mm}%
+\newcommand{\cajamodelogrande}{\simodelo{\fcolorbox{primario}{white}{\begin{minipage}{17mm}\centering\vspace{0.6mm}%
     {\scriptsize\bfseries MODELO\par}\vspace{0.8mm}%
-    {\fontsize{20}{20}\selectfont\bfseries\theversion\par}\vspace{0.8mm}\end{minipage}}}
+    {\fontsize{20}{20}\selectfont\bfseries\theversion\par}\vspace{0.8mm}\end{minipage}}}}
 % Texto de la cabecera de las páginas: la asignatura si cabe; si no, el nombre corto (Formato) o «tipo · fecha».
 % Nunca se recorta con «…».
 \newlength{\eg@cabw}
@@ -206,7 +211,7 @@
         \settowidth{\eg@cabw}{\small\textbf{\theasignatura}}%
         \ifdim\eg@cabw>#2\relax #1\else\theasignatura\fi
     \else\theasigcorta\fi}
-\newcommand{\cajamodelocab}{\fcolorbox{primario}{white}{\small\textbf{Modelo \theversion}}}
+\newcommand{\cajamodelocab}{\simodelo{\fcolorbox{primario}{white}{\small\textbf{Modelo \theversion}}}}
 \fancyhead[L]{\small\textcolor{secundario}{\textbf{\asigcab{\dimexpr\headwidth-30mm\relax}}}}
 \fancyhead[R]{\cajamodelocab}
 \fancyfoot[C]{\small\textcolor{secundario}{Página \textbf{\thepage}}}
@@ -226,15 +231,15 @@
     \if@cabeceracompacta
         % CABECERA COMPACTA: una línea, sin tcolorbox
         \noindent
-        \begin{minipage}[t]{\dimexpr\linewidth-24mm\relax}\raggedright
+        \begin{minipage}[t]{\dimexpr\linewidth-\eg@anchomod\relax}\raggedright
             {\Large\bfseries\color{primario}\thetipoexamen\strut}\par\vspace{1mm}
             {\large\bfseries\theasignatura\strut}\par\vspace{1mm}
             {\small\theinstitucion}\par
             {\small\thefecha{} \textbar{} \theduracion}
-        \end{minipage}\hfill
+        \end{minipage}\simodelo{\hfill
         \begin{minipage}[t]{21mm}\raggedleft\vspace{0pt}
             \cajamodelogrande
-        \end{minipage}\par
+        \end{minipage}}\par
         \vspace{3mm}
         \hrule
         \vspace{2mm}
@@ -250,12 +255,12 @@
             \color{primario}
             \ifx\thelogo\empty
                 % Sin logo: texto a la izquierda y el modelo en grande a la derecha
-                \begin{minipage}[c]{\dimexpr\linewidth-24mm\relax}\raggedright
+                \begin{minipage}[c]{\dimexpr\linewidth-\eg@anchomod\relax}\raggedright
                 {\fontsize{16}{20}\selectfont\bfseries\thetipoexamen\strut}\\[2mm]
                 {\large\bfseries\theasignatura\strut}\\[1mm]
                 {\normalsize\theinstitucion}
-                \end{minipage}\hfill
-                \begin{minipage}[c]{21mm}\raggedleft\cajamodelogrande\end{minipage}
+                \end{minipage}\simodelo{\hfill
+                \begin{minipage}[c]{21mm}\raggedleft\cajamodelogrande\end{minipage}}
             \else
                 \begin{minipage}[c]{0.70\textwidth}
                     \raggedright
@@ -286,8 +291,8 @@
                 \textcolor{secundario}{\textbf{$\blacktriangleright$}} \textbf{Fecha:} \thefecha
                 \hfill
                 \textcolor{secundario}{\textbf{$\circledcirc$}} \textbf{Dur.:} \theduracion
-                \hfill
-                \textcolor{secundario}{\textbf{$\blacksquare$}} \textbf{Modelo:} \textbf{\theversion}
+                \simodelo{\hfill
+                \textcolor{secundario}{\textbf{$\blacksquare$}} \textbf{Modelo:} \textbf{\theversion}}
             \else
                 \noindent
                 \begin{minipage}[c]{0.45\linewidth}
@@ -296,9 +301,9 @@
                 \begin{minipage}[c]{0.30\linewidth}
                     \textcolor{secundario}{\textbf{$\circledcirc$}} \textbf{Duración:} \theduracion
                 \end{minipage}%
-                \begin{minipage}[c]{0.22\linewidth}
+                \simodelo{\begin{minipage}[c]{0.22\linewidth}
                     \textcolor{secundario}{\textbf{$\blacksquare$}} \textbf{Modelo:} \textbf{\theversion}
-                \end{minipage}
+                \end{minipage}}
             \fi
         \end{tcolorbox}
 
@@ -606,10 +611,10 @@
 \newcommand{\paginade}{Página \thepage{} de \pageref{LastPage}}
 
 % Letra del modelo en grande (para separar los exámenes por modelo al recogerlos)
-\newcommand{\cajamodelo}[1][15mm]{%
+\newcommand{\cajamodelo}[1][15mm]{\simodelo{%
     \tikz[baseline=(m.center)]\node[draw=primario, line width=1.2pt, rounded corners=1.5mm,
         minimum width=#1, minimum height=#1, inner sep=1pt, align=center, fill=white] (m)
-        {{\tiny\sffamily\textcolor{secundario}{MODELO}}\\[3pt]{\fontsize{24}{24}\selectfont\bfseries\color{primario}\theversion}};%
+        {{\tiny\sffamily\textcolor{secundario}{MODELO}}\\[3pt]{\fontsize{24}{24}\selectfont\bfseries\color{primario}\theversion}}};%
 }
 % Casillas para escribir el DNI
 \newcommand{\casillas}[1]{%
@@ -663,11 +668,11 @@
     \par\nobreak
 }
 \fancypagestyle{primerapag}{\fancyhf{}\renewcommand{\headrulewidth}{0pt}\renewcommand{\headrule}{}%
-    \fancyfoot[C]{\small\textcolor{secundario}{\@pie Modelo \textbf{\theversion}\quad·\quad\paginade}}}
+    \fancyfoot[C]{\small\textcolor{secundario}{\@pie \simodelo{Modelo \textbf{\theversion}\quad·\quad}\paginade}}}
 \fancyhf{}
 \fancyhead[L]{\small\textcolor{secundario}{\asigcab[\theinstitucion]{\dimexpr\headwidth-45mm\relax}}}
 \fancyhead[R]{\small\textcolor{secundario}{\thetipoexamen}}
-\fancyfoot[C]{\small\textcolor{secundario}{\@pie Modelo \textbf{\theversion}\quad·\quad\paginade}}
+\fancyfoot[C]{\small\textcolor{secundario}{\@pie \simodelo{Modelo \textbf{\theversion}\quad·\quad}\paginade}}
 \renewcommand{\piepagina}[1]{\def\@pietxt{#1}}
 \fi
 
@@ -704,7 +709,7 @@
     \fancyfoot[C]{\small\@pie\paginade}}
 \fancyhf{}
 \fancyhead[L]{\small\theinstitucion}
-\fancyhead[R]{\small\asigcab{\dimexpr\headwidth-60mm\relax}\quad·\quad Modelo \textbf{\theversion}}
+\fancyhead[R]{\small\asigcab{\dimexpr\headwidth-60mm\relax}\simodelo{\quad·\quad Modelo \textbf{\theversion}}}
 \fancyfoot[C]{\small\@pie\paginade}
 \renewcommand{\headrule}{\hbox to\headwidth{\leaders\hrule height 0.6pt\hfill}}
 \renewcommand{\piepagina}[1]{\def\@pietxt{#1}}
@@ -721,11 +726,11 @@
         {\fontsize{22}{25}\selectfont\bfseries\color{primario}\theasignatura\par}
         \vspace{1.5mm}{\large\thetipoexamen\par}
     \end{minipage}\hfill
-    \begin{minipage}[b]{26mm}
+    \simodelo{\begin{minipage}[b]{26mm}
         \raggedleft
         {\scriptsize\textcolor{secundario}{Modelo}}\\[-0.5mm]
         {\fontsize{32}{32}\selectfont\bfseries\color{primario}\theversion}
-    \end{minipage}\par
+    \end{minipage}}\par
     \vspace{3mm}{\color{secundario}\hrule height .4pt}\vspace{1.6mm}
     \noindent{\small\ifx\thelogo\empty\else\raisebox{-1mm}{\includegraphics[height=4.5mm]{\thelogo}}\hspace{2mm}\fi
         \textcolor{secundario}{\theinstitucion}\hfill\thefecha\quad·\quad\theduracion}\par
@@ -745,7 +750,7 @@
     \fancyfoot[R]{\footnotesize\textcolor{secundario}{\@pie\thepage/\pageref{LastPage}}}}
 \fancyhf{}
 \fancyhead[L]{\footnotesize\textcolor{secundario}{\asigcab{\dimexpr\headwidth-45mm\relax}}}
-\fancyhead[R]{\footnotesize\textcolor{secundario}{Modelo \textbf{\theversion}}}
+\fancyhead[R]{\footnotesize\textcolor{secundario}{\simodelo{Modelo \textbf{\theversion}}}}
 \fancyfoot[R]{\footnotesize\textcolor{secundario}{\@pie\thepage/\pageref{LastPage}}}
 \renewcommand{\headrule}{\hbox to\headwidth{\color{secundario}\leaders\hrule height 0.3pt\hfill}}
 \renewcommand{\piepagina}[1]{\def\@pietxt{#1}}
@@ -768,10 +773,10 @@
             {\LARGE\bfseries\theasignatura\strut}\\[0.5mm]
             {\large\thetipoexamen\strut}
         \end{minipage}\hfill
-        \begin{minipage}[c]{19mm}\raggedleft
+        \simodelo{\begin{minipage}[c]{19mm}\raggedleft
             \tikz\node[fill=white, rounded corners=1.5mm, minimum width=17mm, minimum height=17mm, inner sep=1pt, align=center]
                 {{\tiny\sffamily\textcolor{secundario}{MODELO}}\\[3pt]{\fontsize{24}{24}\selectfont\bfseries\color{primario}\theversion}};
-        \end{minipage}
+        \end{minipage}}
     \end{tcolorbox}
     \vspace{0.5mm}\noindent{\small\textcolor{secundario}{Fecha:} \textbf{\thefecha}\qquad\textcolor{secundario}{Duración:} \textbf{\theduracion}}\par
     \vspace{4mm}
@@ -794,7 +799,7 @@
     \fancyfoot[C]{\small\textcolor{secundario}{\@pie\paginade}}}
 \fancyhf{}
 \fancyhead[L]{\small\textbf{\textcolor{primario}{\asigcab{\dimexpr\headwidth-45mm\relax}}}}
-\fancyhead[R]{\small\textcolor{secundario}{Modelo \textbf{\theversion}\quad·\quad\paginade}}
+\fancyhead[R]{\small\textcolor{secundario}{\simodelo{Modelo \textbf{\theversion}\quad·\quad}\paginade}}
 \fancyfoot[C]{\small\textcolor{secundario}{\@pie}}
 \renewcommand{\headrule}{\hbox to\headwidth{\color{primario}\leaders\hrule height 2.5pt\hfill}}
 \renewcommand{\piepagina}[1]{\def\@pietxt{#1}}

@@ -1574,7 +1574,8 @@ def _setup_word_styles(doc, cfg, version):
     parts_h = []
     if cfg.get('entidad', ''):           parts_h.append(cfg['entidad'])
     if cfg.get('titulo_asignatura', ''): parts_h.append(cfg['titulo_asignatura'])
-    parts_h.append(f"Modelo {version}")
+    if not cfg.get('_modelo_unico'):
+        parts_h.append(f"Modelo {version}")
     rh = hp.add_run("  ·  ".join(parts_h))
     rh.font.name = font_name; rh.font.size = Pt(8); rh.font.color.rgb = sec
     hp.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -1646,7 +1647,8 @@ def _setup_word_styles(doc, cfg, version):
     # Línea 3: tipo + modelo (mediana, color suave)
     sub_parts = []
     if cfg.get('tipo_examen', ''): sub_parts.append(cfg['tipo_examen'])
-    sub_parts.append(f"Modelo {version}")
+    if not cfg.get('_modelo_unico'):
+        sub_parts.append(f"Modelo {version}")
     p2 = tit_cell.add_paragraph()
     p2.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p2.paragraph_format.space_before = Pt(0)
@@ -1768,6 +1770,7 @@ def _setup_word_styles(doc, cfg, version):
     doc.add_paragraph("[[PREGUNTAS]]")
 
 def rellenar_plantilla_word(master, ruta, nombre, cfg, tpl_path=None, modo_solucion=False):
+    cfg = {**cfg, '_modelo_unico': len(master) == 1}
     for m in master:
         doc = Document(tpl_path) if tpl_path else Document()
         sufijo = "_SOL" if modo_solucion else ""
@@ -1869,7 +1872,7 @@ def _gen_hoja_respuestas(n_pregs, estilo='omr'):
     half = (n_pregs + 1) // 2
     lines = [r'\clearpage', r'\begin{center}']
     lines.append(r'{\Large\bfseries\color{primario} HOJA DE RESPUESTAS}\\[3mm]')
-    lines.append(r'{\large\bfseries\theasignatura{} \textemdash{} Versión \theversion}\\[6mm]')
+    lines.append(r'{\large\bfseries\theasignatura{}\simodelo{ \textemdash{} Versión \theversion}}\\[6mm]')
     lines.append(r'\end{center}')
     lines.append(r'\noindent\textbf{Nombre y Apellidos:} \hrulefill\\[5mm]')
     lines.append(r'\noindent\textbf{DNI/NIU:} \rule{4cm}{0.4pt}\hfill'
@@ -2052,6 +2055,7 @@ def generar_latex_strings(master, nombre, cfg, modo_solucion=False) -> dict:
 \fecha{[[FECHA]]}
 \duracion{[[TIEMPO]]}
 \version{[[VERSION]]}
+[[MODELO_UNICO]]
 [[LOGO_CMD]]
 \begin{document}
 [[PAGESTYLE_CMD]]
@@ -2107,13 +2111,14 @@ def generar_latex_strings(master, nombre, cfg, modo_solucion=False) -> dict:
         tex = tex.replace('[[FECHA]]',       _escape_latex(cfg.get('fecha', '')))
         tex = tex.replace('[[TIEMPO]]',      _escape_latex(cfg.get('tiempo', '')))
         tex = tex.replace('[[VERSION]]',     m['letra_version'])
+        tex = tex.replace('[[MODELO_UNICO]]', '\\modelounico' if len(master) == 1 else '')
         logo_path = cfg.get('logo_path', '')
         tex = tex.replace('[[LOGO_CMD]]', f'\\logo{{{logo_path}}}' if logo_path else '')
 
         # Caja alumno (omitir si sin_recuadro) — según el diseño de página
         instr = cfg.get('instr_gen', '').strip()
         _instr_tex = _escape_latex(instr) if instr else ''
-        if m.get('preguntas'):      # test: el alumno copia el modelo en la hoja de respuestas del corrector
+        if m.get('preguntas') and len(master) > 1:   # test con varios modelos: el alumno copia el modelo en la hoja
             _av = r'\textit{Indique el modelo de examen (\textbf{\theversion}) en la hoja de respuestas.}'
             _instr_tex = _av + (r'\\ ' + _instr_tex if _instr_tex else '')
         _partes = [p for p, hay in (('Parte I', bool(cfg.get('fundamentales_data'))), ('Parte II', bool(m.get('preguntas')))) if hay]
@@ -2373,6 +2378,7 @@ def _fmt_sol_latex(txt: str, cfg: dict) -> str:
 
 def rellenar_plantilla_word_bytes(master, nombre, cfg, tpl_bytes=None, modo_solucion=False) -> dict:
     """Genera los .docx en memoria. Retorna {letra_version: bytes_docx}."""
+    cfg = {**cfg, '_modelo_unico': len(master) == 1}
     import io as _io
     from docx.oxml.ns import qn as _qn
     from docx.oxml import OxmlElement as _OE
