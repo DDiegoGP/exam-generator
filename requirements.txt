@@ -12,3 +12,4 @@ google-auth>=2.0.0
 google-auth-httplib2>=0.2.0
 gspread>=6.0.0
 cryptography>=41.0.0  # sesión recordada (cookie cifrada)
+opencv-python-headless>=4.8   # Análisis › corregir hojas de respuestas (fotos/escaneos)

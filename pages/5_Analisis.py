@@ -222,8 +222,14 @@ with st.container(border=True, key="card_an_src"):
                              help="Los exámenes exportados desde el Generador se registran solos. "
                                   "Los anteriores se pueden registrar en la pestaña «Exámenes».")
     with c2:
-        up = st.file_uploader("Excel del corrector (.xls / .xlsx)", type=["xls", "xlsx"], key="an_upload",
-                              help="Solo se lee en memoria: no se guarda en la app ni en la base de datos.")
+        with st.container(key="seg_an_origen"):
+            an_origen = st.radio("Respuestas de los alumnos", ["Excel del corrector", "Hojas de respuestas"], horizontal=True,
+                                 key="an_origen", label_visibility="collapsed",
+                                 help="Hojas de respuestas: fotos o escaneos de las hojas, corregidos aquí con tu revisión.")
+        up = None
+        if an_origen == "Excel del corrector":
+            up = st.file_uploader("Excel del corrector (.xls / .xlsx)", type=["xls", "xlsx"], key="an_upload",
+                                  help="Solo se lee en memoria: no se guarda en la app ni en la base de datos.")
     _estado_box = c3.empty()
     _guardar_box = c3.empty()
     st.caption("🔒 Los datos de los alumnos solo se usan en esta sesión. En la base de datos compartida "
@@ -238,8 +244,12 @@ if up is not None and _ss.get("_an_up_name") != (up.name, up.size):
     except Exception as e:
         st.error(f"No se ha podido leer el Excel del corrector: {e}")
         _ss.pop("an_data", None)
-if up is None and _ss.get("_an_up_name"):
+if up is None and _ss.get("_an_up_name") and an_origen == "Excel del corrector":
     _ss.pop("an_data", None); _ss.pop("_an_up_name", None)
+# cambiar de origen: los datos del otro origen dejan de valer
+_orig_datos = ((_ss.get("an_data") or {}).get("meta") or {}).get("origen", "corrector")
+if (an_origen == "Hojas de respuestas") != (_orig_datos == "hojas") and _ss.get("an_data") is not None:
+    _ss.pop("an_data", None); _ss.pop("_an_up_name", None); _ss.pop("omr_listo", None)
 
 data = _ss.get("an_data")
 info = A.examen_info(exs[exs["ID_Examen"] == ex_id].iloc[0]) if ex_id != "__none__" else None
@@ -268,6 +278,25 @@ def _tab_examenes():
     """La gestión de exámenes (importar, editar, borrar…) está en su propia página."""
     st.page_link("pages/6_Examenes.py", label="Ir a Exámenes: importar, editar datos, borrar o volver a importar ›")
 
+
+# ── Hojas de respuestas: lectura y revisión antes del análisis ───────────────
+if an_origen == "Hojas de respuestas":
+    import correccion_ui as _CU
+    if _ss.get("omr_examen") not in (None, ex_id):     # otro examen: se empieza de cero
+        _CU.reset(); _ss.pop("an_data", None); _ss.pop("omr_listo", None)
+    if info is None or not info.get("claves"):
+        st.info("Para corregir hojas de respuestas elige arriba el examen: hace falta que esté registrado con su clave "
+                "(los exportados desde el Generador se registran solos; los anteriores, en Exámenes › Importar).")
+        _tab_examenes()
+        st.stop()
+    if not _ss.get("omr_listo"):
+        _row_ex = exs[exs["ID_Examen"] == ex_id].iloc[0]
+        _modo_hoja = (A._j(_row_ex.get("Contenido", ""), {}).get("cfg") or {}).get("hoja_modo", "generica")
+        _CU.pantalla(info, ex_id, _modo_hoja)
+        st.stop()
+    data = _ss.get("an_data")
+    if st.button("‹ Volver a la revisión de las hojas", key="an_volver_omr", type="tertiary"):
+        _ss.pop("omr_listo", None); st.rerun()
 
 # ── Sin Excel: solo la gestión del registro ──────────────────────────────────
 if data is None:

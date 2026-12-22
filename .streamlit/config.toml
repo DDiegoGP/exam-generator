@@ -1,5 +1,5 @@
 [server]
-maxUploadSize = 50
+maxUploadSize = 200   # los PDF de fotos de las hojas de respuestas pesan mucho
 
 [runner]
 # Sin «magic»: no se usa y obliga a reescribir el código de cada página al cargarla (~2 s en el Generador)
