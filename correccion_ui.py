@@ -427,7 +427,8 @@ def _revision(info, lista):
             r = res[k]
             idt = _ident(k, r, lista) or ("", "")
             filas.append({"Alumno": idt[0], "DNI": idt[1], "Ver": _modelo(k, r, ctx["modelos"]) or ctx["modelos"][0],
-                          "Resp": "".join(_resp_final(k, r)), "Total": float("nan")})
+                          "Resp": "".join(_resp_final(k, r)), "Total": float("nan"),
+                          "Revisadas": ",".join(str(i + 1) for (kk, i) in ss["omr_dec"] if kk == k)})
         ss["an_data"] = {"meta": {"origen": "hojas", "n_hojas": len(res)}, "alumnos": pd.DataFrame(filas)}
         ss["an_lista"] = lista
         ss["omr_listo"] = True

@@ -255,7 +255,7 @@ data = _ss.get("an_data")
 info = A.examen_info(exs[exs["ID_Examen"] == ex_id].iloc[0]) if ex_id != "__none__" else None
 
 
-# ── Decisiones (en sesión; se guardan en la BD con «Guardar análisis») ───────
+# ── Decisiones (en sesión; se guardan en la BD con «Guardar resultados por pregunta») ─
 def _dec_store(key: str, cargar: bool) -> dict:
     allp = _ss.setdefault("an_dec", {})
     if key not in allp:
@@ -279,6 +279,50 @@ def _tab_examenes():
     st.page_link("pages/6_Examenes.py", label="Ir a Exámenes: importar, editar datos, borrar o volver a importar ›")
 
 
+def _analisis_guardado(plegado: bool = False):
+    """Lo que se guardó del examen con «Guardar resultados»: solo datos por pregunta, ningún alumno."""
+    if info is None:
+        return
+    rg = res_db[res_db["ID_Examen"] == ex_id]
+    if rg.empty:
+        return
+    row = exs[exs["ID_Examen"] == ex_id].iloc[0]
+    rg = rg.assign(_p=pd.to_numeric(rg["Pos"], errors="coerce")).sort_values("_p")
+
+    def _num(x):
+        try:
+            return float(str(x).replace(",", "."))
+        except Exception:
+            return None
+    with (st.expander("Resultados guardados de este examen", expanded=False) if plegado
+          else st.container(border=True, key="card_an_guardado")):
+        st.markdown(f"**Resultados guardados** — {row.get('Fecha_Analisis') or (rg['Fecha'].iloc[0] if len(rg) else '')}")
+        st.caption("Es lo que se guardó al analizarlo: los resultados de cada pregunta y tus decisiones, sin ningún dato "
+                   "de alumnos. Para ver alumnos y notas, sube otra vez las respuestas.")
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("Alumnos", row.get("N_Alumnos") or "—")
+        _m = _num(row.get("Media"))
+        k2.metric("Nota media", f"{_m:.2f}".replace(".", ",") if _m is not None else "—")
+        _k = _num(row.get("KR20"))
+        k3.metric("Fiabilidad (KR-20)", f"{_k:.2f}".replace(".", ",") if _k is not None else "—")
+        k4.metric("Decisiones", int((rg["Decision"] != "").sum()))
+        _ban = df_preg.drop_duplicates("ID_Pregunta").set_index("ID_Pregunta") if "ID_Pregunta" in df_preg.columns else None
+        t = pd.DataFrame({
+            "Pregunta": rg["_p"].astype("Int64").to_numpy(),
+            "ID": rg["ID_Pregunta"].to_numpy(),
+            "Enunciado": [(str(_ban.at[i, "enunciado"])[:90] if _ban is not None and i in _ban.index else "") for i in rg["ID_Pregunta"]],
+            "% acierto": [_num(x) for x in rg["Pct_Acierto"]],
+            "% en blanco": [_num(x) for x in rg["Pct_Blanco"]],
+            "Discriminación": [_num(x) for x in rg["Discriminacion"]],
+            **{f"% {L}": [_num(x) for x in rg[f"Pct_{L}"]] for L in A.LETRAS},
+            "Decisión": [(A.DECISIONES.get(d, d) + (f" {l}" if l else "")) if d else "" for d, l in zip(rg["Decision"], rg["Letra_Extra"])],
+            "Revisar distractores": ["Sí" if str(x) in ("1", "True", "Sí") else "" for x in rg["Revisar_Distractores"]],
+        })
+        st.dataframe(t, hide_index=True, use_container_width=True, height=min(420, 38 + 35 * len(t)),
+                     column_config={"% acierto": st.column_config.ProgressColumn("% acierto", min_value=0, max_value=100, format="%.0f %%"),
+                                    "Discriminación": st.column_config.NumberColumn(format="%.2f")})
+
+
 # ── Hojas de respuestas: lectura y revisión antes del análisis ───────────────
 if an_origen == "Hojas de respuestas":
     import correccion_ui as _CU
@@ -292,6 +336,8 @@ if an_origen == "Hojas de respuestas":
     if not _ss.get("omr_listo"):
         _row_ex = exs[exs["ID_Examen"] == ex_id].iloc[0]
         _modo_hoja = (A._j(_row_ex.get("Contenido", ""), {}).get("cfg") or {}).get("hoja_modo", "generica")
+        if not _ss.get("omr_res"):
+            _analisis_guardado(plegado=True)
         _CU.pantalla(info, ex_id, _modo_hoja)
         st.stop()
     data = _ss.get("an_data")
@@ -302,6 +348,7 @@ if an_origen == "Hojas de respuestas":
 if data is None:
     st.markdown("<div class='an-note'>Elige el examen y sube el Excel que devuelve el corrector para ver el análisis "
                 "(solo se lee en memoria).</div>", unsafe_allow_html=True)
+    _analisis_guardado()
     _tab_examenes()
     st.stop()
 
@@ -431,7 +478,7 @@ def _guardar_analisis():
         "N_Alumnos": R["N"], "Media": round(float(punt_new["Nota"].mean()), 2),
         "KR20": round(R["kr20"], 3) if R["kr20"] == R["kr20"] else "", "Fecha_Analisis": hoy})
     guardar_hojas([A.SHEET_EXAMENES, A.SHEET_PREGUNTAS])
-    notify("✅ Análisis guardado (solo porcentajes por pregunta y decisiones; ningún dato de alumnos).")
+    notify("✅ Resultados por pregunta guardados (sin ningún dato de alumnos).")
 
 
 def _boton_guardar(key):
@@ -441,9 +488,14 @@ def _boton_guardar(key):
     if not guardable:
         st.caption("Para guardar el análisis usa la vista «Todos los modelos» o el primer modelo.")
         return
-    if st.button("Guardar análisis", type="primary", key=key, use_container_width=True,
-                 help="Guarda en la base de datos los porcentajes por pregunta y tus decisiones. "
-                      "No guarda nada de los alumnos."):
+    _ya = not res_db[res_db["ID_Examen"] == ex_id].empty
+    if st.button("Guardar resultados por pregunta" if not _ya else "Actualizar resultados guardados",
+                 type="primary", key=key, use_container_width=True,
+                 help="Guarda en la base de datos, para cada pregunta, el % de acierto, de blancos, de cada opción, "
+                      "la discriminación y tus decisiones (anular, dar por buenas…), y del examen el nº de alumnos, "
+                      "la media y la fiabilidad. NO guarda nada de los alumnos. Sirve para que el Generador avise de "
+                      "preguntas problemáticas, para las estadísticas del Gestor y para la ficha del examen, y para "
+                      "volver a ver aquí el resumen sin subir nada."):
         _guardar_analisis()
         st.rerun()
 
@@ -647,7 +699,7 @@ def _ficha_pregunta():
                     dec[j] = {"tipo": dk, "letra": letra}
                 else:
                     dec.pop(j, None)
-                notify("✅ Decisión aplicada (recuerda «Guardar análisis»).")
+                notify("✅ Decisión aplicada (recuerda «Guardar resultados por pregunta»).")
                 st.rerun()
         elif dk:
             st.caption(f"Decisión aplicada: {A.DECISIONES[dk]}{' ' + letra if letra else ''}.")
@@ -968,6 +1020,7 @@ if t_alu is not None:
                                for j, d in sorted(dec.items())))
     else:
         st.caption(f"Sin decisiones. Penalización: {'ninguna' if pen == 0 else f'−{pen:.2f}'.replace('.', ',')} por fallo.")
+    _nombres_al = None
     if _lista is not None and not _lista.empty:
         import omr as _OMR
         _k = tabla["DNI"].astype(str).map(_OMR.doc_clave)
@@ -975,6 +1028,7 @@ if t_alu is not None:
         _nom = dict(zip(_lk["_k"], _lk["Alumno"])); _doc = dict(zip(_lk["_k"], _lk["DNI"]))
         tabla["Alumno"] = [(_nom.get(k) or a) for k, a in zip(_k, tabla["Alumno"])]
         tabla["DNI"] = [(_doc.get(k) or d) for k, d in zip(_k, tabla["DNI"])]
+        _nombres_al = tabla[["Alumno", "DNI"]].copy()
         _np = _lk[~_lk["_k"].isin(set(_k))]
         if len(_np):
             tabla = pd.concat([tabla, pd.DataFrame({"Alumno": _np["Alumno"], "DNI": _np["DNI"], "Modelo": "",
@@ -989,11 +1043,45 @@ if t_alu is not None:
     tabla["Nota /10 nueva"] = tabla["Nota /10 nueva"].round(_dec_n)
     tabla = tabla.rename(columns={"Nota /10 nueva": "Nota (sobre 10)", "Puntuación nueva": "Puntuación"})
     st.dataframe(tabla, hide_index=True, use_container_width=True, height=420)
-    buf = io.BytesIO()
-    with pd.ExcelWriter(buf, engine="openpyxl") as w:
-        tabla.to_excel(w, index=False, sheet_name="Notas")
-    st.download_button("Descargar notas (.xlsx)", buf.getvalue(), file_name="notas.xlsx",
-                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="an_dl_notas")
+    # ── Descargas: Excel para la revisión con los alumnos e informes individuales (se generan aquí; nada se guarda) ──
+    import informes as _INF
+    if _nombres_al is None:
+        _nombres_al = pd.DataFrame({"Alumno": sub_al["Alumno"].to_numpy(), "DNI": sub_al["DNI"].to_numpy()})
+    _banco = df_preg.drop_duplicates("ID_Pregunta").set_index("ID_Pregunta").to_dict("index") \
+        if "ID_Pregunta" in df_preg.columns else {}
+    _acc = A.aceptadas(clave, dec)
+    _det = _INF.detalle(sub_al, M, _acc, info, vista, base_m, claves, _banco, _nombres_al)
+    _preg = pd.DataFrame([{
+        "Pregunta": j + 1, "ID": ids[j], "Clave": clave[j],
+        "% acierto": round(it["acierto"], 1), "% en blanco": round(it["blanco"], 1),
+        "Discriminación": round(it["disc"], 2) if it["disc"] == it["disc"] else None,
+        **{f"% {L}": round(it["opciones"][L]["pct"], 1) for L in A.LETRAS},
+        "Decisión": (A.DECISIONES[dec[j]["tipo"]] + (f" {dec[j].get('letra')}" if dec[j].get("letra") else "")) if j in dec else "",
+    } for j, it in enumerate(items)])
+    if vista == "Unificado" and len(claves) > 1:
+        _preg = _preg.rename(columns={"Pregunta": f"Pregunta (modelo {base_m})", "Clave": f"Clave (modelo {base_m})"})
+    st.markdown("<div class='an-note'>El Excel trae, además de las notas, las respuestas de cada alumno en el orden "
+                "y las letras de <b>su</b> modelo (verde acierto, rojo fallo, gris en blanco, amarillo anulada; "
+                "con * las que decidiste al revisar la hoja), el % de acierto de cada alumno por dificultad, "
+                "bloque y tema, y el resumen de las preguntas. Pensado para la revisión con los alumnos.</div>",
+                unsafe_allow_html=True)
+    dl1, dl2 = st.columns(2)
+    try:
+        dl1.download_button("Descargar notas y respuestas (.xlsx)", _INF.excel(tabla, _det, _preg, claves),
+                            file_name="notas.xlsx", use_container_width=True,
+                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="an_dl_notas")
+    except Exception as e:
+        dl1.error(f"No se pudo preparar el Excel: {e}")
+    with dl2:
+        if st.toggle("Informes individuales (.docx, una página por alumno)", key="an_inf_on"):
+            try:
+                _tit = (info or {}).get("Nombre") or (ex_id if ex_id != "__none__" else "Examen")
+                st.download_button("Descargar informes (.docx)", _INF.word(_det, tabla, str(_tit)),
+                                   file_name="informes_alumnos.docx", use_container_width=True,
+                                   mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                   key="an_dl_inf")
+            except Exception as e:
+                st.error(f"No se pudieron preparar los informes: {e}")
 
 st.write("")
 _tab_examenes()
