@@ -641,6 +641,9 @@ hr { border-color: var(--border) !important; }
   box-shadow: 0 1px 2px rgba(16,24,40,.06), 0 8px 24px -12px rgba(16,24,40,.18); gap: 8px !important; }
 .st-key-rv_hoja [data-testid="stMarkdownContainer"] p, .st-key-rv_hoja [data-testid="stMarkdownContainer"] li { font-size: 16.5px; line-height: 1.6; color: var(--text); }
 .rv-en { font-weight: 600; }
+/* Análisis › corregir hojas */
+.omr-lista { font-size: 13.5px; color: var(--text2); background: var(--ok-bg); border-radius: 8px; padding: 4px 10px; margin: -4px 0 8px; }
+[class*="st-key-omr_bt_"] button, [class*="st-key-omr_cb_"] button { min-height: 0; padding: 4px 12px; }
 .rv-meta2 { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13.5px; color: var(--text); }
 .rv-meta2 .p { background: var(--card); border: 1px solid var(--border2); border-radius: 999px; padding: 2px 11px; white-space: nowrap; }
 .rv-meta2 .p[title] { cursor: help; }

@@ -153,9 +153,20 @@ def _ctx(info, lista):
     return ctx
 
 
+def _abrir(k):
+    """El examen en el que se está trabajando sigue abierto aunque cambie su título."""
+    _ss()["omr_abierto"] = k
+
+
+def _decidir(k, i, v):
+    _ss()["omr_dec"][(k, i)] = v
+    _abrir(k)
+
+
 def _al_elegido(k, kw, etiqueta_al, hay_dni):
     """El docente elige (o quita, con «—») al alumno de un examen en el desplegable."""
     ss = _ss()
+    _abrir(k)
     v = ss.get(kw)
     if v == "—":
         if hay_dni:
@@ -258,9 +269,13 @@ def _revision(info, lista):
                    f"Alumnos de la lista sin examen asignado · {len(nop)} (quedan {sin_id} exámenes por identificar)")
             with st.expander(tit):
                 st.markdown("".join(f"<div>{a}</div>" for a in nop["Alumno"]), unsafe_allow_html=True)
-    with st.container(key="seg_omr_f"):
+    f1, f2 = st.columns([2.4, 1], vertical_alignment="center")
+    with f1.container(key="seg_omr_f"):
         filtro = st.radio("Ver", ["Necesitan atención", "Todos", "Revisados"], horizontal=True, key="omr_filtro",
                           label_visibility="collapsed")
+    ver_ok = f2.toggle("Mostrar la respuesta correcta", key="omr_ver_correcta",
+                       help="Oculta por defecto, para que no influya al interpretar una marca dudosa.")
+    pendientes = [k for k, e in enumerate(estados) if e[0] != "v"]
     # quién está asignado a cada examen: un alumno ya asignado no se ofrece en los demás exámenes
     asignado = {}
     if lista is not None:
@@ -284,7 +299,7 @@ def _revision(info, lista):
             ac = _aciertos(_resp_final(k, r), ctx["claves"][mod])
             txt = f" · {ac} aciertos"
         with st.expander(f"{icon} Examen {k + 1} · {quien}{txt}" + (f" · {' · '.join(motivos)}" if motivos else ""),
-                         expanded=False):
+                         expanded=ss.get("omr_abierto") == k):
             st.caption(r.get("origen", ""))
             if not r["ok"]:
                 st.error(f"No se ha podido leer: {r['msg']}. Vuelve a fotografiarla (recta, entera y con luz) o "
@@ -300,6 +315,8 @@ def _revision(info, lista):
                 st.markdown("**Alumno**")
                 if img.get("nombre"):     # el nombre escrito por el alumno, junto al desplegable
                     st.image(img["nombre"], caption="Nombre escrito en la hoja", use_container_width=True)
+                if idt and idt[0]:
+                    st.markdown(f"<div class='omr-lista'>En la lista: <b>{idt[0]}</b> · {idt[1]}</div>", unsafe_allow_html=True)
                 if img.get("dni"):
                     st.image(img["dni"], width=230)
                 if r.get("dni"):
@@ -320,7 +337,7 @@ def _revision(info, lista):
                         sug = _dni_parecido(r["dni"], lista, asignado, k)
                         if sug is not None and st.button(f"¿Es {sug[0]}? (DNI parecido: {sug[1]})", key=f"omr_sug_{k}"):
                             ss["omr_id"][k] = sug
-                            _rr()
+                            _abrir(k); _rr()
                 else:
                     v = st.text_input("Alumno o DNI", value=(idt[0] or idt[1]) if idt else "", key=f"omr_txt_{k}",
                                       placeholder="sin lista de clase: escribe el nombre o el DNI")
@@ -338,42 +355,63 @@ def _revision(info, lista):
                         else:
                             ss["omr_mod"][k] = mv
                         ss["omr_mod_ok"].add(k)
-                        _rr()
+                        _abrir(k); _rr()
                     if any("modelo equivocado" in m for m in motivos) and st.button("El modelo es correcto", key=f"omr_mok_{k}"):
-                        ss["omr_mod_ok"].add(k); _rr()
+                        ss["omr_mod_ok"].add(k); _abrir(k); _rr()
                 # respuestas leídas
                 rf = _resp_final(k, r)
                 st.markdown("**Respuestas:** `" + " ".join(f"{i + 1}{x if x != ' ' else '·'}" for i, x in enumerate(rf)) + "`")
             # correcciones escritas
             if r.get("correcciones"):
-                st.markdown("**Correcciones escritas por el alumno** — aplícalas cambiando abajo la respuesta de esas preguntas.")
+                st.markdown("**Correcciones escritas por el alumno** — aplícalas abajo, en «Cambiar una respuesta».")
                 if img.get("correcciones"):
                     st.image(img["correcciones"], use_container_width=True)
-                c1, c2, c3 = st.columns([1, 2, 1.3], vertical_alignment="bottom")
-                q = c1.number_input("Pregunta", 1, ctx["n"], 1, key=f"omr_cq_{k}")
-                vv = c2.radio("Respuesta", OPC, horizontal=True, key=f"omr_cv_{k}", label_visibility="collapsed")
-                if c3.button("Cambiar", key=f"omr_cc_{k}"):
-                    ss["omr_dec"][(k, int(q) - 1)] = vv
-                    _rr()
                 if k not in ss["omr_corr_ok"] and st.button("Correcciones aplicadas", type="primary", key=f"omr_cok_{k}"):
-                    ss["omr_corr_ok"].add(k); _rr()
-            # dudas
-            for i, motivo in r["dudas"].items():
+                    ss["omr_corr_ok"].add(k); _abrir(k); _rr()
+            clave = ctx["claves"].get(mod or ctx["modelos"][0], "")
+            # dudas: un clic decide
+            pend_k = [i for i in r["dudas"] if (k, i) not in ss["omr_dec"]]
+            if r["dudas"]:
                 st.divider()
-                clave = ctx["claves"].get(mod or ctx["modelos"][0], "")
+                h1, h2 = st.columns([3, 1.4], vertical_alignment="center")
+                h1.markdown(f"**Respuestas dudosas** · {len(r['dudas']) - len(pend_k)} de {len(r['dudas'])} decididas")
+                if pend_k and h2.button("Aceptar las sugerencias", key=f"omr_all_{k}", use_container_width=True,
+                                        help="Da por buena la sugerencia de la app en todas las dudas pendientes de este examen"):
+                    for i in pend_k:
+                        s_ = r["resp"][i].upper().strip()
+                        ss["omr_dec"][(k, i)] = s_ if s_ in LETRAS else "en blanco"
+                    _abrir(k); _rr()
+            for i, motivo in r["dudas"].items():
                 sug = r["resp"][i].upper().strip()
-                hecha = (k, i) in ss["omr_dec"]
-                st.markdown(f"**Pregunta {i + 1}** · {motivo} · la app sugiere **{sug if sug in LETRAS else 'en blanco'}**"
-                            + (f" · correcta: {clave[i]}" if i < len(clave) else "") + (" · ✓ decidida" if hecha else ""))
+                sug = sug if sug in LETRAS else "en blanco"
+                hecha = ss["omr_dec"].get((k, i))
+                st.markdown(f"**Pregunta {i + 1}** · {motivo} · la app sugiere **{sug}**"
+                            + (f" · correcta: **{clave[i]}**" if ver_ok and i < len(clave) else "")
+                            + (f" · :green[✓ decidida: {hecha}]" if hecha else ""))
+                c1, c2 = st.columns([1.25, 1], vertical_alignment="center")
                 if img.get(f"p{i}"):
-                    st.image(img[f"p{i}"], width=320)
-                actual = ss["omr_dec"].get((k, i), sug if sug in LETRAS else "en blanco")
-                c1, c2 = st.columns([3, 1], vertical_alignment="center")
-                dv = c1.radio("Decisión", OPC, index=OPC.index(actual), horizontal=True, key=f"omr_d_{k}_{i}",
-                              label_visibility="collapsed")
-                if c2.button("Dar por buena", key=f"omr_ok_{k}_{i}", type="secondary" if hecha else "primary"):
-                    ss["omr_dec"][(k, i)] = dv
-                    _rr()
+                    c1.image(img[f"p{i}"], width=380)
+                with c2.container(horizontal=True, gap="small", key=f"omr_bt_{k}_{i}"):
+                    for o in OPC:
+                        elegido = hecha == o if hecha else o == sug
+                        st.button(o, key=f"omr_b_{k}_{i}_{o}", type="primary" if elegido else "secondary",
+                                  on_click=_decidir, args=(k, i, o))
+            # cambiar cualquier respuesta (lectura equivocada, correcciones escritas)
+            with st.expander("Cambiar una respuesta", expanded=bool(r.get("correcciones")) and k not in ss["omr_corr_ok"]):
+                c1, c2 = st.columns([1, 3], vertical_alignment="center")
+                q = int(c1.number_input("Pregunta", 1, ctx["n"], 1, key=f"omr_cq_{k}", on_change=_abrir, args=(k,))) - 1
+                actual = _resp_final(k, r)[q]
+                c2.markdown(f"Ahora: **{actual if actual in LETRAS else 'en blanco'}**"
+                            + (f" · correcta: **{clave[q]}**" if ver_ok and q < len(clave) else ""))
+                if img.get(f"p{q}"):
+                    st.image(img[f"p{q}"], width=360)
+                with st.container(horizontal=True, gap="small", key=f"omr_cb_{k}"):
+                    for o in OPC:
+                        st.button(o, key=f"omr_c_{k}_{o}", on_click=_decidir, args=(k, q, o))
+            # siguiente
+            sig = next((x for x in pendientes if x > k), None) if pendientes else None
+            if sig is not None:
+                st.button(f"Siguiente examen pendiente (examen {sig + 1}) ›", key=f"omr_sig_{k}", on_click=_abrir, args=(sig,))
     # ── pasar al análisis ──
     st.divider()
     listos = [k for k, (r, e) in enumerate(zip(res, estados)) if r["ok"]]

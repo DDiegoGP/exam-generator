@@ -255,11 +255,24 @@ def _leer_nueva(img, sel, n_preg, modelos, modo):
     _dibujar(vis, centros, resp, dudas, R)
     y0 = int(_px(0, 166)[1]); y1 = int(_px(0, min(p[0][1] for p in L["resp"]) - 5)[1])
     rec["rejilla"] = jpg(vis[y0:y1, int(_px(16, 0)[0]):int(_px(192, 0)[0])], 900)
-    for i in dudas:
-        cy = centros[i][0][1]
-        rec[f"p{i}"] = jpg(hoja[int(cy - 2.4 * R):int(cy + 2.4 * R), int(centros[i][0][0] - 4.5 * R):int(centros[i][3][0] + 2.4 * R)], 360)
+    for i in range(len(centros)):        # todas las filas (para cambiar cualquier respuesta, no solo las dudosas)
+        rec[f"p{i}"] = _fila_jpg(hoja, centros[i], R)
     return {"ok": True, "tipo": "nueva", "resp": resp, "dudas": dudas, "modelo": modelo, "modelo_motivo": mod_mot,
             "dni": dni or "", "dni_motivo": dni_mot, "correcciones": corr, "img": rec}
+
+
+def _fila_jpg(img, fila, R, ancho=520):
+    """Recorte de una fila de respuestas, con las letras A B C D debajo de cada círculo."""
+    xs = [int(x) for x, _ in fila]; ys = [int(y) for _, y in fila]
+    x0, x1 = max(0, min(xs) - int(3.2 * R)), min(img.shape[1], max(xs) + int(2.6 * R))
+    y0, y1 = max(0, min(ys) - int(2.4 * R)), min(img.shape[0], max(ys) + int(2.4 * R))
+    sub = img[y0:y1, x0:x1].copy()
+    banda = np.full((int(2.0 * R), sub.shape[1], 3), 255, np.uint8)
+    for j, x in enumerate(xs):
+        tam = max(0.45, R / 20)
+        (tw, th), _ = cv2.getTextSize(LETRAS[j], cv2.FONT_HERSHEY_SIMPLEX, tam, 2)
+        cv2.putText(banda, LETRAS[j], (x - x0 - tw // 2, int(1.5 * R)), cv2.FONT_HERSHEY_SIMPLEX, tam, (60, 60, 60), 2)
+    return jpg(np.vstack([sub, banda]), ancho)
 
 
 def _dibujar(vis, centros, resp, dudas, R):
@@ -421,10 +434,8 @@ def _leer_antigua(img, n_preg, modelos):
     _dibujar(vis, cen, resp, dudas, R)
     y0, y1 = int(max(0, cen[:, :, 1].min() - 3 * R)), int(cen[:, :, 1].max() + 3 * R)
     rec["rejilla"] = jpg(vis[y0:y1, int(max(0, cen[:, :, 0].min() - 4 * R)):int(cen[:, :, 0].max() + 3 * R)], 900)
-    for i in dudas:
-        c = cen[i]
-        rec[f"p{i}"] = jpg(img[int(c[:, 1].min() - 1.9 * R):int(c[:, 1].max() + 1.9 * R),
-                               int(max(0, c[0, 0] - 3.2 * R)):int(c[3, 0] + 2.2 * R)], 360)
+    for i in range(n_preg):
+        rec[f"p{i}"] = _fila_jpg(img, cen[i], R)
     modelo = modelos[0] if len(modelos or []) == 1 else None
     return {"ok": True, "tipo": "antigua", "resp": resp, "dudas": dudas, "modelo": modelo,
             "modelo_motivo": None if modelo else "esta hoja no indica el modelo: elígelo",
