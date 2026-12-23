@@ -416,7 +416,7 @@ def _leer_antigua(img, n_preg, modelos):
     rec = {}
     top = int(cen[:, :, 1].min() - 5.5 * R)
     x0, x1 = int(max(0, cen[:, :, 0].min() - 6 * R)), int(cen[:, :, 0].max() + 6 * R)
-    rec["nombre"] = jpg(img[max(0, top - int(11 * R)):max(1, top), x0:x1], 900)
+    rec["nombre"] = jpg(img[max(0, top - int(14 * R)):max(1, top - int(1.5 * R)), x0:x1], 900)
     vis = img.copy()
     _dibujar(vis, cen, resp, dudas, R)
     y0, y1 = int(max(0, cen[:, :, 1].min() - 3 * R)), int(cen[:, :, 1].max() + 3 * R)

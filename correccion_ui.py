@@ -153,6 +153,37 @@ def _ctx(info, lista):
     return ctx
 
 
+def _al_elegido(k, kw, etiqueta_al, hay_dni):
+    """El docente elige (o quita, con «—») al alumno de un examen en el desplegable."""
+    ss = _ss()
+    v = ss.get(kw)
+    if v == "—":
+        if hay_dni:
+            ss["omr_id"][k] = None       # anula la asignación por el DNI leído
+        else:
+            ss["omr_id"].pop(k, None)
+    elif v in etiqueta_al:
+        ss["omr_id"][k] = etiqueta_al[v]
+    ss[f"_{kw}_act"] = v
+
+
+def _dni_parecido(leido: str, lista, asignado: dict, k: int):
+    """(Alumno, DNI) de la lista cuyo DNI difiere del leído en una sola cifra (las «?» valen cualquiera), si es único."""
+    import omr
+    a = omr.doc_clave(leido)
+    cands = []
+    for al, d in zip(lista["Alumno"], lista["DNI"]):
+        if asignado.get(d, k) != k:
+            continue
+        b = omr.doc_clave(d)
+        if len(b) != len(a):
+            continue
+        dif = sum(1 for x, y in zip(a, b) if x != y and x != "?")
+        if dif <= 1:
+            cands.append((al, d))
+    return cands[0] if len(cands) == 1 else None
+
+
 # ── pantalla ─────────────────────────────────────────────────────────────────
 def reset():
     for k in [k for k in _ss().keys() if str(k).startswith("omr_")]:
@@ -230,9 +261,15 @@ def _revision(info, lista):
     with st.container(key="seg_omr_f"):
         filtro = st.radio("Ver", ["Necesitan atención", "Todos", "Revisados"], horizontal=True, key="omr_filtro",
                           label_visibility="collapsed")
-    opciones_al = None
+    # quién está asignado a cada examen: un alumno ya asignado no se ofrece en los demás exámenes
+    asignado = {}
     if lista is not None:
-        opciones_al = ["—"] + [f"{a} · {d}" for a, d in zip(lista["Alumno"], lista["DNI"])]
+        for kk, rr in enumerate(res):
+            if rr["ok"]:
+                ii = _ident(kk, rr, lista)
+                if ii and ii[1]:
+                    asignado.setdefault(ii[1], kk)
+    etiqueta_al = {f"{a} · {d}": (a, d) for a, d in zip(lista["Alumno"], lista["DNI"])} if lista is not None else {}
     for k, (r, (col, motivos)) in enumerate(zip(res, estados)):
         if filtro == "Necesitan atención" and col == "v":
             continue
@@ -256,30 +293,34 @@ def _revision(info, lista):
             img = r["img"]
             a, b = st.columns([1.15, 1], gap="large")
             with a:
-                if img.get("nombre"):
-                    st.image(img["nombre"], caption="Nombre (solo para identificar el examen)", use_container_width=True)
                 st.image(img["rejilla"], caption="Verde: marcada · rojo/naranja: dudosa · gris: en blanco",
                          use_container_width=True)
             with b:
                 # identificación
                 st.markdown("**Alumno**")
+                if img.get("nombre"):     # el nombre escrito por el alumno, junto al desplegable
+                    st.image(img["nombre"], caption="Nombre escrito en la hoja", use_container_width=True)
                 if img.get("dni"):
                     st.image(img["dni"], width=230)
                 if r.get("dni"):
                     st.caption(f"DNI leído: {r['dni']}" + (f" ({r['dni_motivo']})" if r.get("dni_motivo") else ""))
-                if opciones_al:
-                    act = "—"
-                    if idt:
-                        act = next((o for o in opciones_al if o.endswith(f"· {idt[1]}")), "—")
-                    v = st.selectbox("Alumno de la lista (escribe para buscar)", opciones_al, index=opciones_al.index(act),
-                                     key=f"omr_al_{k}")
-                    if v != act:
-                        if v == "—":
-                            ss["omr_id"].pop(k, None)
-                        else:
-                            i = opciones_al.index(v) - 1
-                            ss["omr_id"][k] = (lista.iloc[i]["Alumno"], lista.iloc[i]["DNI"])
-                        _rr()
+                if etiqueta_al:
+                    ops = ["—"] + [e for e, (_, d) in etiqueta_al.items() if asignado.get(d, k) == k]
+                    act = next((e for e in ops if idt and e.endswith(f"· {idt[1]}")), "—")
+                    kw = f"omr_al_{k}"
+                    if ss.get(kw) not in ops or ss.get(f"_{kw}_act") != act:   # que refleje la asignación actual
+                        ss[kw] = act
+                    ss[f"_{kw}_act"] = act
+                    st.selectbox("Alumno de la lista (escribe parte del apellido para buscar)", ops, key=kw,
+                                 on_change=_al_elegido, args=(k, kw, etiqueta_al, bool(r.get("dni"))),
+                                 help="Solo salen los alumnos que aún no están en otro examen. Para corregir una "
+                                      "asignación, elige «—» o al alumno correcto: el anterior vuelve a la lista.")
+                    # DNI parecido: se diferencia en una cifra (o en las que no se leen) de un alumno sin asignar
+                    if idt is None and r.get("dni"):
+                        sug = _dni_parecido(r["dni"], lista, asignado, k)
+                        if sug is not None and st.button(f"¿Es {sug[0]}? (DNI parecido: {sug[1]})", key=f"omr_sug_{k}"):
+                            ss["omr_id"][k] = sug
+                            _rr()
                 else:
                     v = st.text_input("Alumno o DNI", value=(idt[0] or idt[1]) if idt else "", key=f"omr_txt_{k}",
                                       placeholder="sin lista de clase: escribe el nombre o el DNI")
