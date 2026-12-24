@@ -228,8 +228,10 @@ with st.container(border=True, key="card_an_src"):
                                  help="Hojas de respuestas: fotos o escaneos de las hojas, corregidos aquí con tu revisión.")
         up = None
         if an_origen == "Excel del corrector":
-            up = st.file_uploader("Excel del corrector (.xls / .xlsx)", type=["xls", "xlsx"], key="an_upload",
-                                  help="Solo se lee en memoria: no se guarda en la app ni en la base de datos.")
+            up = st.file_uploader("Excel del corrector o Excel de notas descargado de aquí (.xls / .xlsx)",
+                                  type=["xls", "xlsx"], key="an_upload",
+                                  help="Solo se lee en memoria: no se guarda en la app ni en la base de datos. "
+                                       "El Excel de notas trae también las notas de desarrollo que hayas escrito.")
     _estado_box = c3.empty()
     _guardar_box = c3.empty()
     st.caption("🔒 Los datos de los alumnos solo se usan en esta sesión. En la base de datos compartida "
@@ -238,7 +240,15 @@ with st.container(border=True, key="card_an_src"):
 
 if up is not None and _ss.get("_an_up_name") != (up.name, up.size):
     try:
-        _ss["an_data"] = A.parse_corrector(up.getvalue())
+        import informes as _INF0
+        _nx = _INF0.leer(up.getvalue())
+        if _nx is not None:
+            _ss["an_data"] = {"meta": _nx["meta"], "alumnos": _nx["alumnos"]}
+            _ss["an_dev"], _ss["an_dev_cols_xl"] = _nx["dev"], _nx["dev_cols"]
+        else:
+            _ss["an_data"] = A.parse_corrector(up.getvalue())
+            _ss["an_dev"], _ss["an_dev_cols_xl"] = {}, None
+        _ss["an_cambios"] = []; _ss["an_dev_seed"] = None
         _ss["_an_up_name"] = (up.name, up.size)
         _ss.pop("an_rev_mode", None)
     except Exception as e:
@@ -441,7 +451,7 @@ def _pen_examen() -> float:
         return round(abs(float(a_) / float(b_)), 4)
     except ValueError:
         return 0.0
-_origen_hojas = ((data.get("meta") or {}).get("origen") == "hojas")
+_origen_hojas = ((data.get("meta") or {}).get("origen") == "hojas") or bool((data.get("meta") or {}).get("de_hojas"))
 _pk = f"an_pen|{ex_id}|{'hojas' if _origen_hojas else 'corrector'}"
 if _pk not in _ss:
     _ss[_pk] = _pen_examen() if _origen_hojas else 0.33
@@ -763,10 +773,39 @@ def _ficha_pregunta():
 # ══════════════════════════════════════════════════════════════════════════════
 with _guardar_box.container():
     _boton_guardar("an_top_save")
+
+# ── Contexto común de «Desarrollo» y «Revisión con un alumno» (y del Excel de notas) ──
+import revision_alumno as RA
+import desarrollo_ui as _DU
+_preg_pg = pd.DataFrame([{
+    "Pregunta": j + 1, "ID": ids[j], "Clave": clave[j],
+    "% acierto": round(it["acierto"], 1), "% en blanco": round(it["blanco"], 1),
+    "Discriminación": round(it["disc"], 2) if it["disc"] == it["disc"] else None,
+    **{f"% {L}": round(it["opciones"][L]["pct"], 1) for L in A.LETRAS},
+    "Decisión": (A.DECISIONES[dec[j]["tipo"]] + (f" {dec[j].get('letra')}" if dec[j].get("letra") else "")) if j in dec else "",
+} for j, it in enumerate(items)])
+if vista == "Unificado" and len(claves) > 1:
+    _preg_pg = _preg_pg.rename(columns={"Pregunta": f"Pregunta (modelo {base_m})", "Clave": f"Clave (modelo {base_m})"})
+_cont_ex = A._j((exs[exs["ID_Examen"] == ex_id].iloc[0]["Contenido"] if info is not None else ""), {})
+_bdev = _DU.get_banco(dfs)
+_bdev = {r["ID"]: r for _, r in _bdev.iterrows() if r["ID"]}
+_dev_ex = [_DU.normalizar(q) for q in (_cont_ex.get("dev") or [])]
+_dev_qs = [(_DU.fila_a_pregunta(_bdev[q["banco_id"]]) if q.get("banco_id") in _bdev else q) for q in _dev_ex]
+_dev_cols = (_ss.get("an_dev_cols_xl") or [(f"D{i + 1}", _DU.puntos(q)) for i, q in enumerate(_dev_ex)]
+             or RA.dev_cols_cfg(ex_id))
+_lista_ctx = _ss.get("an_lista") if _ss.get("an_lista") is not None else _ss.get("an_lista_mem")
+_base_ctx = sorted(info["claves"])[0] if info is not None and info.get("claves") else modelos[0]
+_store_ctx = _dec_store(ex_id, True) if info is not None else (store if len(modelos) == 1 else None)
+_ctx = {"ex_id": ex_id, "alumnos": RA.con_lista(alumnos, _lista_ctx), "info": info, "claves": claves,
+        "base": _base_ctx, "unif_ok": bool(unif_ok), "store": _store_ctx,
+        "dec": (_store_ctx or {}).get("dec", {}) if _store_ctx is not None else {},
+        "pen": pen, "dec_nota": _ss.get("an_dec_nota", 2), "banco": _bank, "dev_qs": _dev_qs, "dev_cols": _dev_cols,
+        "lista": _lista_ctx, "preg": _preg_pg, "origen": "hojas" if _origen_hojas else "corrector"}
 if "_an_tab_next" in _ss:
     _ss["an_tab"] = _ss.pop("_an_tab_next")
 with st.container(key="seg_an_tab"):
-    _tab = st.radio("Sección", ["Resumen", "Preguntas", "Alumnos"], horizontal=True, key="an_tab",
+    _tab = st.radio("Sección", ["Resumen", "Preguntas", "Alumnos", "Desarrollo", "Revisión con un alumno"],
+                    horizontal=True, key="an_tab",
                     label_visibility="collapsed")
 
 
@@ -1003,6 +1042,7 @@ if t_alu is not None:
             try:
                 import correccion_ui as _CU
                 _lista = _CU.leer_lista(_lup.getvalue())
+                _ss["an_lista_mem"] = _lista
             except Exception as e:
                 st.error(str(e))
     _dec_n = st.radio("Decimales de la nota", [2, 1], horizontal=True, key="an_dec_nota", format_func=lambda d: f"{d} decimales" if d == 2 else "1 decimal")
@@ -1051,15 +1091,7 @@ if t_alu is not None:
         if "ID_Pregunta" in df_preg.columns else {}
     _acc = A.aceptadas(clave, dec)
     _det = _INF.detalle(sub_al, M, _acc, info, vista, base_m, claves, _banco, _nombres_al)
-    _preg = pd.DataFrame([{
-        "Pregunta": j + 1, "ID": ids[j], "Clave": clave[j],
-        "% acierto": round(it["acierto"], 1), "% en blanco": round(it["blanco"], 1),
-        "Discriminación": round(it["disc"], 2) if it["disc"] == it["disc"] else None,
-        **{f"% {L}": round(it["opciones"][L]["pct"], 1) for L in A.LETRAS},
-        "Decisión": (A.DECISIONES[dec[j]["tipo"]] + (f" {dec[j].get('letra')}" if dec[j].get("letra") else "")) if j in dec else "",
-    } for j, it in enumerate(items)])
-    if vista == "Unificado" and len(claves) > 1:
-        _preg = _preg.rename(columns={"Pregunta": f"Pregunta (modelo {base_m})", "Clave": f"Clave (modelo {base_m})"})
+    _preg = _preg_pg
     st.markdown("<div class='an-note'>El Excel trae, además de las notas, las respuestas de cada alumno en el orden "
                 "y las letras de <b>su</b> modelo (verde acierto, rojo fallo, gris en blanco, amarillo anulada; "
                 "con * las que decidiste al revisar la hoja), el % de acierto de cada alumno por dificultad, "
@@ -1067,7 +1099,8 @@ if t_alu is not None:
                 unsafe_allow_html=True)
     dl1, dl2 = st.columns(2)
     try:
-        dl1.download_button("Descargar notas y respuestas (.xlsx)", _INF.excel(tabla, _det, _preg, claves),
+        dl1.download_button("Descargar notas y respuestas (.xlsx)", _INF.excel(tabla, _det, _preg, claves, _dev_cols,
+                                                                                   _ss.get("an_dev"), RA.datos(_ctx)),
                             file_name="notas.xlsx", use_container_width=True,
                             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="an_dl_notas")
     except Exception as e:
@@ -1082,6 +1115,13 @@ if t_alu is not None:
                                    key="an_dl_inf")
             except Exception as e:
                 st.error(f"No se pudieron preparar los informes: {e}")
+
+if _tab == "Desarrollo":
+    RA.pestana_desarrollo(_ctx)
+elif _tab == "Revisión con un alumno":
+    RA.pestana_revision(_ctx)
+if _tab != "Desarrollo":
+    _ss["an_dev_seed"] = None
 
 st.write("")
 _tab_examenes()

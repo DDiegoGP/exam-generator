@@ -431,6 +431,7 @@ def _revision(info, lista):
                           "Revisadas": ",".join(str(i + 1) for (kk, i) in ss["omr_dec"] if kk == k)})
         ss["an_data"] = {"meta": {"origen": "hojas", "n_hojas": len(res)}, "alumnos": pd.DataFrame(filas)}
         ss["an_lista"] = lista
+        ss["an_dev"], ss["an_dev_cols_xl"], ss["an_cambios"], ss["an_dev_seed"] = {}, None, [], None
         ss["omr_listo"] = True
         st.rerun()
 
